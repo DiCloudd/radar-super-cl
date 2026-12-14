@@ -63,11 +63,17 @@ def brand_key(brand: str | None) -> str:
     return re.sub(r"\s+", "", b)
 
 
+_MEASURE = re.compile(
+    r"\b\d+(?:\s\d+)?\s*(?:g|gr|grs|kg|kgs|mg|ml|cc|l|lt|lts|un|und|unid|u|x|cm3|m|mts|metros|hojas)\b")
+
+
+def _strip_measures(n: str) -> str:
+    return _MEASURE.sub(" ", n)
+
+
 def tokens(name: str, brand: str | None) -> set[str]:
-    n = norm(name)
     # quitar solo medidas "250 g", "1 5 l", "6 x" (van en el contenido); otros números se conservan
-    n = re.sub(r"\b\d+(?:\s\d+)?\s*(?:g|gr|grs|kg|kgs|mg|ml|cc|l|lt|lts|un|und|unid|u|x|cm3|m|mts|metros|hojas)\b",
-               " ", n)
+    n = _strip_measures(norm(name))
     bt = set(norm(brand).split())
     bk = brand_key(brand)   # "CocaCola" / "Coca-Cola" -> "cocacola": quita "coca" y "cola" del nombre
     return {t for t in n.split()
@@ -75,7 +81,8 @@ def tokens(name: str, brand: str | None) -> set[str]:
 
 
 def variant_sig(name: str) -> frozenset[str]:
-    n = norm(name)
+    # sin medidas: la "g" de "394 g" no es la talla G (y "394 GR" no la tendría)
+    n = _strip_measures(norm(name))
     sig = {t for t in n.split() if t in VARIANT}
     sig |= {f"sin_{m}" for m in _SIN.findall(n)}
     sig |= {f"con_{m}" for m in _CON.findall(n)}
@@ -160,12 +167,53 @@ class _UF:
             self.p[rb] = ra
 
 
+# Palabras que nunca valen como marca deducida (son tipos de producto, no marcas)
+_NOT_BRAND = set("""
+leche pan agua vino cerveza cafe te arroz azucar sal aceite harina queso jamon pollo carne
+super campo casa granja mar sur norte chile chileno chilena hogar bebida jugo galleta galletas
+""".split())
+
+
+def infer_brands(rows: list[dict]) -> list[dict]:
+    """Productos sin marca (ej. Super9, que solo publica el nombre): deduce la marca buscando
+    en el nombre, como palabras completas, alguna marca conocida de las otras cadenas.
+    Gana la más larga ("Colun Light" antes que "Colun"). Las reglas estrictas del match por
+    nombre siguen aplicando igual; esto solo permite que el producto entre a comparar."""
+    known: dict[str, list[tuple[str, ...]]] = defaultdict(list)
+    seen = set()
+    for r in rows:
+        nb = norm(r.get("brand"))
+        words = tuple(nb.split())
+        if not words or words in seen or len(brand_key(r.get("brand"))) < 3:
+            continue
+        seen.add(words)
+        if all(w in STOP or w in VARIANT or w in _NOT_BRAND or w.isdigit() for w in words):
+            continue
+        known[words[0]].append(words)
+    if not known:
+        return rows
+    out = []
+    for r in rows:
+        if r.get("brand"):
+            out.append(r)
+            continue
+        w = norm(r.get("name")).split()
+        best: tuple[str, ...] = ()
+        for i, t in enumerate(w):
+            for cand in known.get(t, ()):
+                if len(cand) > len(best) and tuple(w[i:i + len(cand)]) == cand:
+                    best = cand
+        out.append({**r, "brand": " ".join(best)} if best else r)
+    return out
+
+
 def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """rows: dicts con key, store, name, brand, ean, alt_eans, net_content, marketplace.
 
     Devuelve (grupo_por_key, metodo_por_grupo) donde metodo ∈ {"ean", "nombre"}.
     Solo grupos con ≥2 cadenas distintas.
     """
+    rows = infer_brands(rows)
     uf = _UF()
     by_ean: dict[str, str] = {}
     store_of = {r["key"]: r["store"] for r in rows}

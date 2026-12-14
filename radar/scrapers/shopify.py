@@ -30,6 +30,15 @@ class ShopifyScraper(Scraper):
     def __init__(self, store: str, base_url: str):
         self.store, self.base_url = store, base_url
 
+    def _brand(self, vendor: str | None) -> str | None:
+        """Muchas tiendas Shopify ponen su propio nombre como "vendor" (Super9: "Supermercados el 9"):
+        eso no es la marca del producto. Se deja vacía y el comparador la deduce del nombre."""
+        v = (vendor or "").strip()
+        low = v.lower()
+        if not v or low in ("supermercados el 9", "super9", "super 9") or "supermercado" in low:
+            return None
+        return v
+
     def page_url(self, source: Source, page: int) -> str:
         u = urlparse(source.url)
         q = dict(parse_qsl(u.query))
@@ -63,7 +72,7 @@ class ShopifyScraper(Scraper):
                 store=self.store, sku=str(v.get("id") or p.get("id")), name=name, price=price,
                 list_price=cmp if cmp and cmp > price else None,
                 ean=barcode if barcode.isdigit() and 8 <= len(barcode) <= 14 else None,
-                brand=p.get("vendor") or None, image=(imgs[0].get("src") if imgs else None),
+                brand=self._brand(p.get("vendor")), image=(imgs[0].get("src") if imgs else None),
                 url=f"{self.base_url}/products/{p.get('handle')}", category=source.category,
                 in_stock=bool(v.get("available", True)),
             ))

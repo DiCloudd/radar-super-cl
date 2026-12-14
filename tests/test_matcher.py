@@ -142,3 +142,31 @@ def test_variable_weight_not_grouped_even_with_same_ean():
             row("l:1", "lider", "Pollo Trutro Entero Envasado", "Ariztia", ean="7804115002446", net="≈0.7 kg")]
     g, _ = group_products(rows)
     assert not g
+
+
+def test_super9_without_brand_matches_by_inferred_brand():
+    # Super9 publica solo el nombre en mayúsculas y su propio nombre como "vendor"
+    rows = [
+        row("j:1", "jumbo", "Mayonesa Kraft frasco 394 g", "Kraft"),
+        row("9:1", "super9", "MAYONESA KRAFT 394 GR FRASCO", None),
+        row("l:1", "lider", "Leche Descremada Loncoleche 1 L", "Loncoleche"),
+        row("9:2", "super9", "LECHE LONCOLECHE DESCREMADA 1LT TETRA", None),
+        row("9:3", "super9", "LECHE LONCOLECHE ENTERA 1LT TETRA", None),   # otra variante: no
+        row("9:4", "super9", "MAYONESA KRAFT 250 GR", None),               # otro tamaño: no
+    ]
+    g, method = group_products(rows)
+    assert g["9:1"] == g["j:1"] and method[g["9:1"]] == "nombre"
+    assert g["9:2"] == g["l:1"]
+    assert "9:3" not in g and "9:4" not in g
+
+
+def test_generic_word_brand_not_inferred():
+    from radar.matcher import infer_brands
+    rows = [row("x:1", "jumbo", "Leche entera 1 L", "Leche"), row("9:1", "super9", "LECHE ENTERA 1LT", None)]
+    assert not infer_brands(rows)[1].get("brand")
+
+
+def test_shopify_store_vendor_is_not_brand():
+    from radar.scrapers.shopify import ShopifyScraper
+    s = ShopifyScraper("super9", "https://super9.cl")
+    assert s._brand("Supermercados el 9") is None and s._brand("Kraft") == "Kraft"
