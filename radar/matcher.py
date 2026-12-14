@@ -179,6 +179,8 @@ def infer_brands(rows: list[dict]) -> list[dict]:
     en el nombre, como palabras completas, alguna marca conocida de las otras cadenas.
     Gana la más larga ("Colun Light" antes que "Colun"). Las reglas estrictas del match por
     nombre siguen aplicando igual; esto solo permite que el producto entre a comparar."""
+    # una "marca" que es el nombre de la propia tienda (Shopify: "Supermercados el 9") no es marca
+    rows = [{**r, "brand": None} if "supermercado" in norm(r.get("brand")) else r for r in rows]
     known: dict[str, list[tuple[str, ...]]] = defaultdict(list)
     seen = set()
     for r in rows:
