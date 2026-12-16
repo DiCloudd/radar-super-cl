@@ -54,7 +54,7 @@ salsa gelatina pate souffle terrine trozos pure mousse
 # Palabras que pueden sobrar en un solo nombre sin cambiar el producto (auditadas con datos reales
 # de la nube: AUDIT-EXTRA). Cualquier otra palabra de más deja el par SIN comparar.
 HARMLESS = set("""
-hornear cocina ropa concentrado tetrapack tetra monedas aceite pierna desinfectante soya sucedaneo
+hornear cocina ropa concentrado tetrapack tetra aceite pierna desinfectante soya sucedaneo
 barra snack antitranspirante antitraspirante fijador mug liofilizado polvo fritas laminado sopa
 exoticos pro hidrata smooth cassata white matic crema bebida jugo galletas galleta detergente
 shampoo acondicionador desodorante spray limpiador jabon pasta dental cafe instantaneo granulado
