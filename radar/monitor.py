@@ -302,11 +302,12 @@ class Monitor:
                 self.st.commit()
             await asyncio.sleep(max(5, min(every, deadline - time.monotonic() - 50)))
 
-    async def telegram_loop(self, deadline: float, every: float = 60) -> None:
+    async def telegram_loop(self, deadline: float, every: float = 20) -> None:
         from .notifier import Telegram
         tg = Telegram(self.st)
         if not tg.enabled:
             return
+        tg.register_commands()
         while True:
             try:
                 # mismo hilo que la BD (SQLite no admite otro hilo); cada llamada tarda < 1 s

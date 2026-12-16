@@ -89,11 +89,42 @@ class Telegram:
                 if len(parts) == 2 and code and parts[1].upper() == code and chat:
                     self.st.set_meta("tg_chat", chat)
                     self._send_text(chat, "✅ Radar vinculado. Te avisaré errores de precio y cuando vuelvan "
-                                          "a tener stock las ofertas agotadas.")
+                                          "a tener stock las ofertas agotadas. Escribe /ayuda para ver los comandos.")
                     log.info("telegram: dueño vinculado")
                 elif chat != owner:
                     self._send_text(chat, "🔒 Bot privado.")
+            elif owner and chat == owner and text:
+                # comandos solo para el dueño; texto suelto = búsqueda
+                from .tgcommands import handle
+                try:
+                    reply = handle(self.st, text if text.startswith("/") else "/buscar " + text)
+                except Exception as e:  # noqa: BLE001 - un comando nunca debe tumbar el bot
+                    log.warning("telegram: comando falló (%s)", type(e).__name__)
+                    reply = "⚠️ No pude responder eso ahora. Intenta de nuevo en un momento."
+                if reply:
+                    self._send_long(chat, reply)
+            elif chat and chat != owner and text:
+                self._send_text(chat, "🔒 Bot privado.")
         self.st.commit()
+
+    def register_commands(self) -> None:
+        """Publica el menú de comandos en Telegram (aparece al escribir '/')."""
+        from .tgcommands import COMMANDS
+        try:
+            self._call("setMyCommands", commands=[{"command": c, "description": d[:250]} for c, d in COMMANDS])
+        except Exception as e:  # noqa: BLE001
+            log.warning("telegram: no se pudo publicar el menú (%s)", type(e).__name__)
+
+    def _send_long(self, chat, text: str) -> None:
+        """Telegram acepta hasta 4096 caracteres: corta por líneas."""
+        chunk = ""
+        for line in text.split("\n"):
+            if len(chunk) + len(line) + 1 > 3800:
+                self._call("sendMessage", chat_id=chat, text=chunk, parse_mode="HTML", disable_web_page_preview=True)
+                chunk = ""
+            chunk += line + "\n"
+        if chunk.strip():
+            self._call("sendMessage", chat_id=chat, text=chunk, parse_mode="HTML", disable_web_page_preview=True)
 
     def _send_text(self, chat, text: str) -> None:
         self._call("sendMessage", chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview=False)
@@ -102,6 +133,9 @@ class Telegram:
         chat = self.st.get_meta("tg_chat")
         if not chat:
             return 0
+        mute = self.st.get_meta("tg_mute_until")
+        if mute and mute > now_iso():
+            return 0   # /silencio: los avisos quedan en cola y salen al terminar la pausa
         sent = 0
         # los avisos 'pack' encolados ANTES de la auditoría (regla sin calibrar) se descartan
         self.st.db.execute("UPDATE alerts SET sent=2 WHERE sent=0 AND kind='pack' AND ts < '2026-11-23T01:30'")

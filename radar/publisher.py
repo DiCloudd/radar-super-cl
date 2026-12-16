@@ -113,6 +113,42 @@ def imperdibles(findings, by_key, groups, members) -> set[str]:
     return out
 
 
+def tg_snapshot(findings, imper: set[str], by_key: dict, members: dict) -> dict:
+    """Resumen chico para los comandos /ofertas y /barato del bot (se guarda en la BD cifrada)."""
+    tags = {"error": "💥", "pack": "📦", "godzilla": "🦖", "ganga": "🔥"}
+    rank = {"error": 0, "pack": 1, "godzilla": 2, "ganga": 3}
+
+    def ok(x):
+        return x and x["in_stock"] and not x["marketplace"]
+    fs = [f for f in findings if ok(by_key.get(f.key))
+          and (f.key in imper or (f.kind == "ganga" and f.pct >= 30))]
+    fs.sort(key=lambda f: (f.key not in imper, rank.get(f.kind, 9), -f.pct))
+    top, seen = [], set()
+    for f in fs:
+        x = by_key[f.key]
+        if f.key in seen:
+            continue
+        seen.add(f.key)
+        top.append({"tag": tags.get(f.kind, "•") + ("⭐" if f.key in imper else ""), "name": x["name"],
+                    "store": x["store"], "price": f.price, "url": x["url"], "why": f.basis})
+        if len(top) >= 15:
+            break
+    cheap: dict[str, list[dict]] = defaultdict(list)
+    for lst in members.values():
+        best: dict[str, dict] = {}
+        for x in lst:
+            if ok(x) and (x["store"] not in best or x["price"] < best[x["store"]]["price"]):
+                best[x["store"]] = x
+        ms = sorted(best.values(), key=lambda x: x["price"])
+        if len(ms) < 2 or ms[0]["price"] >= ms[1]["price"]:
+            continue
+        w, nx = ms[0], ms[1]
+        cheap[w["store"]].append({"name": w["name"], "price": w["price"], "url": w["url"], "vs": nx["store"],
+                                  "save": nx["price"] - w["price"], "pct": round(100 * (1 - w["price"] / nx["price"]))})
+    cheap = {s: sorted(v, key=lambda c: -c["save"])[:12] for s, v in cheap.items()}
+    return {"generated": now_iso(), "top": top, "cheap": cheap}
+
+
 def _record_errors(st: Storage, findings, by_key, imperdible: set[str] | None = None) -> None:
     """Tabla errors (🏆 salón de la fama): abre los nuevos, cierra los que desaparecieron."""
     now = now_iso()
@@ -170,6 +206,14 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
         print("AUDIT-S9 " + " || ".join(f"{x['store']} {x['name'][:45]} ${round(x['price'] or 0)}"
                                         for x in sorted(members[g], key=lambda y: y["store"])))
 
+    # auditoría del match por nombre en general: muestra al azar (cambia en cada vuelta)
+    import random
+    named = [g for g in members if method[g] == "nombre"]
+    print(f"AUDIT-NAME grupos por nombre: {len(named)}")
+    for g in random.sample(named, min(80, len(named))):
+        print("AUDIT-NAME " + " || ".join(f"{x['store']} {x['name'][:50]} ${round(x['price'] or 0)}"
+                                          for x in sorted(members[g], key=lambda y: y["store"])))
+
     history = _history(st, (now - timedelta(days=30)).isoformat())
     findings = analyze(rows, groups, history, now)
     # 📦 pack a precio de unidad (ej. 6 cervezas a $1.090): con stock -> error con aviso; agotado -> vigilancia
@@ -224,6 +268,7 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     for f in fl["godzilla"][:15]:
         x = by_key[f.key]
         print(f"AUDIT-GODZILLA {x['store']} | {x['name'][:60]} | ${round(f.reference)} -> ${round(f.price)} | {x['url']}")
+    st.set_meta("tg_snapshot", tg_snapshot(findings, imper, by_key, members))
     from . import watch as watchmod
     def _reason(f):
         if f.kind == "godzilla":
