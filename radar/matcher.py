@@ -44,6 +44,11 @@ selection estate barrica icono limited edicion
 zerolacto lavanda eucaliptus eucalipto floral citrico citrus bosque aloe vera talco primavera marina
 fresh pino canela flores manzanilla avena karite rosas jazmin sandalo
 gas mineral saborizada
+pomelo lima toronja arandano arandanos granada guayaba papaya higo damasco membrillo nuez almendra avellana
+mani caramelo cafe moka mocha capuccino cookies cranberry blueberry strawberry vanilla lemon orange apple
+pistacho chirimoya lucuma tutti frutti frutos rojos multifruta jengibre hierbabuena cola
+extra ultra plus max mega clinical sport intense intenso suave fuerte
+salsa gelatina pate souffle terrine trozos pure mousse
 """.split())
 # sin "gas" con y sin gas distintos: "con gas" vs "sin gas" se detecta por el par
 _SIN = re.compile(r"\bsin\s+(azucar|gas|lactosa|sal|alcohol|gluten)\b")
@@ -54,7 +59,8 @@ def norm(s: str | None) -> str:
     s = unicodedata.normalize("NFD", (s or "").lower())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     s = s.replace("’", "'").replace("&", " y ")
-    return re.sub(r"[^a-z0-9%]+", " ", s.replace("'", "")).strip()
+    s = re.sub(r"[^a-z0-9%]+", " ", s.replace("'", "")).strip()
+    return re.sub(r"\bxtra\b", "extra", s)   # misma palabra escrita distinto (Pepsodent Xtra/Extra)
 
 
 def brand_key(brand: str | None) -> str:

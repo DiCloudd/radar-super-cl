@@ -170,3 +170,17 @@ def test_shopify_store_vendor_is_not_brand():
     from radar.scrapers.shopify import ShopifyScraper
     s = ShopifyScraper("super9", "https://super9.cl")
     assert s._brand("Supermercados el 9") is None and s._brand("Kraft") == "Kraft"
+
+
+def test_flavor_and_line_words_block_match():
+    # casos reales encontrados en la auditoría de la nube
+    assert not same_product("Bebida Fanta Pomelo Sin Azúcar 1.5 L", "Fanta", "Bebida Fanta sin azúcar 1.5 L", "Fanta")
+    assert not same_product("Huevos Cuisine & Co Extra Grandes Color 12 un.", "Cuisine & Co",
+                            "Huevos Cuisine & Co Grandes Color 12 un.", "Cuisine & Co")
+    assert not same_product("Desodorante para Pies Talco Brooks Clinical 120 g", "Brooks",
+                            "Talco desodorante para pies Brooks 120 g", "Brooks")
+    assert not same_product("Alimento Húmedo Gato Adulto Whiskas Salsa Pollo 85 g", "Whiskas",
+                            "Alimento Húmedo Gato Adulto Sabor Pollo Pouch 85 g", "Whiskas")
+    # y lo que estaba bien sigue bien
+    assert same_product("Limpiador antigrasa Mr Músculo cocina gatillo 500 ml", "Mr Músculo",
+                        "Limpiador de Cocina Mr. Músculo Antigrasa Gatillo 500 ml", "Mr Músculo")

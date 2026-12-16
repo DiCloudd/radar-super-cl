@@ -210,6 +210,21 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     import random
     named = [g for g in members if method[g] == "nombre"]
     print(f"AUDIT-NAME grupos por nombre: {len(named)}")
+    # palabras "de más" que hoy se aceptan en un solo lado (para cerrar la regla con datos reales)
+    from collections import Counter
+    from .matcher import infer_brands, tokens
+    extra, ex = Counter(), {}
+    for g in named:
+        lst = infer_brands(members[g])
+        for i, x in enumerate(lst):
+            for y in lst[i + 1:]:
+                a, b = tokens(x["name"], x.get("brand")), tokens(y["name"], y.get("brand"))
+                if bool(a - b) != bool(b - a):
+                    w = next(iter((a - b) or (b - a)))
+                    extra[w] += 1
+                    ex.setdefault(w, f"{x['name'][:40]} <> {y['name'][:40]}")
+    for w, c in extra.most_common(150):
+        print(f"AUDIT-EXTRA {c} {w} | {ex[w]}")
     for g in random.sample(named, min(80, len(named))):
         print("AUDIT-NAME " + " || ".join(f"{x['store']} {x['name'][:50]} ${round(x['price'] or 0)}"
                                           for x in sorted(members[g], key=lambda y: y["store"])))
