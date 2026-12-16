@@ -47,8 +47,19 @@ gas mineral saborizada
 pomelo lima toronja arandano arandanos granada guayaba papaya higo damasco membrillo nuez almendra avellana
 mani caramelo cafe moka mocha capuccino cookies cranberry blueberry strawberry vanilla lemon orange apple
 pistacho chirimoya lucuma tutti frutti frutos rojos multifruta jengibre hierbabuena cola
-extra ultra plus max mega clinical sport intense intenso suave fuerte
+extra ultra plus max mega clinical sport intense intenso suave fuerte xl xxl invisible
+castrado castrados esterilizado esterilizados medianos grandes pequenos controlados
 salsa gelatina pate souffle terrine trozos pure mousse
+""".split())
+# Palabras que pueden sobrar en un solo nombre sin cambiar el producto (auditadas con datos reales
+# de la nube: AUDIT-EXTRA). Cualquier otra palabra de más deja el par SIN comparar.
+HARMLESS = set("""
+hornear cocina ropa concentrado tetrapack tetra monedas aceite pierna desinfectante soya sucedaneo
+barra snack antitranspirante antitraspirante fijador mug liofilizado polvo fritas laminado sopa
+exoticos pro hidrata smooth cassata white matic crema bebida jugo galletas galleta detergente
+shampoo acondicionador desodorante spray limpiador jabon pasta dental cafe instantaneo granulado
+vino licor helado postre papas fideos instantaneos alimento humedo seco gato perro adulto
+ambiental liquido gel pote tarro bolsa botella lata caja frasco pouch sachet
 """.split())
 # sin "gas" con y sin gas distintos: "con gas" vs "sin gas" se detecta por el par
 _SIN = re.compile(r"\bsin\s+(azucar|gas|lactosa|sal|alcohol|gluten)\b")
@@ -148,6 +159,13 @@ def same_product(n1: str, b1: str | None, n2: str, b2: str | None) -> bool:
         return False
     if (a - b or b - a) and min(len(a), len(b)) < 3:
         return False  # nombre demasiado genérico ("Cerveza Lata Ale"): solo vale coincidencia exacta
+    if bool(a - b) != bool(b - a):
+        # una palabra de más en UN solo nombre: solo si es una palabra inofensiva comprobada (describe
+        # el mismo producto: "cocina", "de hornear", "concentrado"). Una palabra desconocida puede ser
+        # otra línea ("Invisible", "Castrados", "Bellavista"): mejor no comparar.
+        w = next(iter((a - b) or (b - a)))
+        if w not in HARMLESS and not w.isdigit():
+            return False
     if a - b and b - a:
         # sustitución de una palabra: solo vale si es la MISMA palabra escrita distinto
         # (yoghurt/yogurt, xtra/extra). "Next" vs "Proteína" o "Suave" vs "Medio" = otro producto.

@@ -184,3 +184,18 @@ def test_flavor_and_line_words_block_match():
     # y lo que estaba bien sigue bien
     assert same_product("Limpiador antigrasa Mr Músculo cocina gatillo 500 ml", "Mr Músculo",
                         "Limpiador de Cocina Mr. Músculo Antigrasa Gatillo 500 ml", "Mr Músculo")
+
+
+def test_unknown_extra_word_blocks_match():
+    # casos reales de AUDIT-EXTRA: una palabra de más desconocida puede ser otra línea
+    assert not same_product("Desodorante Rexona men invisible spray 150 ml", "Rexona",
+                            "Desodorante Spray Rexona Men 150 ml", "Rexona")
+    assert not same_product("Vino Aresti bellavista reserva cabernet sauvignon 750 cc", "Aresti",
+                            "Vino Aresti Reserva Cabernet Sauvignon 750 cc", "Aresti")
+    assert not same_product("Alimento Húmedo Gato Adulto Cat Chow Esterilizado Pescado 85 g", "Cat Chow",
+                            "Alimento Húmedo Gato Adulto Cat Chow Pescado 85 g", "Cat Chow")
+    # palabras inofensivas comprobadas: siguen comparando
+    assert same_product("Harina Mont Blanc sin polvos 1 Kg", "Mont Blanc",
+                        "Harina Sin Polvos De Hornear Bolsa 1 Kg Mont Blanc", "Mont Blanc")
+    assert same_product("Quitamanchas Clorox Colores Vivos 1.8 L", "Clorox",
+                        "Quitamanchas Clorox ropa colores vivos 1.8 L", "Clorox")
