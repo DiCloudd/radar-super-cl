@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -22,7 +22,7 @@ from .units import is_small_format, parse_content
 
 STOP = set("""
 de del la las el los y con sin en para por al a x un una unid unidad unidades pack paquete
-botella botellas desechable retornable lata latas bolsa bolsas caja cajas doypack frasco tarro
+botella botellas desechable lata latas bolsa bolsas caja cajas doypack frasco tarro
 sachet sobre bandeja envase pote vidrio pet tetra tetrapak display formato familiar
 original clasico clasica tradicional nuevo nueva oferta promo cl chile mas
 congelado congelada congelados congeladas cong envasado envasada liquido liquida sabor pouch granulado
@@ -49,7 +49,7 @@ mani caramelo cafe moka mocha capuccino cookies cranberry blueberry strawberry v
 pistacho chirimoya lucuma tutti frutti frutos rojos multifruta jengibre hierbabuena cola
 extra ultra plus max mega clinical sport intense intenso suave fuerte xl xxl invisible
 castrado castrados esterilizado esterilizados medianos grandes pequenos controlados
-salsa gelatina pate souffle terrine trozos pure mousse
+retornable salsa gelatina pate souffle terrine trozos pure mousse
 """.split())
 def _singular(t: str) -> str:
     """"galletas" = "galleta", "tiritas" = "tirita"."""
@@ -79,7 +79,8 @@ _CON = re.compile(r"\bcon\s+(gas|sal|alcohol)\b")
 # Misma palabra escrita distinto (Pepsodent Xtra/Extra) y abreviaturas del catálogo real de Super9
 _ABBR = {"xtra": "extra", "desech": "desechable", "beb": "bebida", "dzno": "durazno", "mzna": "manzana",
          "liq": "liquido", "liof": "liofilizado", "deo": "desodorante", "polvos": "polvo",
-         "perros": "perro", "gatos": "gato",
+         "limpiapisos": "limpiador", "clorogel": "cloro gel", "rigatti": "rigati", "3sab": "3 sabores",
+         "3 sab": "3 sabores", "perros": "perro", "gatos": "gato",
          "dr": "drenado", "lavavajillas": "lavalozas", "lava vajillas": "lavalozas",
          "crema dental": "pasta dental"}
 _ABBR_RX = re.compile(r"\b(?:" + "|".join(sorted(_ABBR, key=len, reverse=True)) + r")\b")
@@ -92,6 +93,7 @@ def norm(s: str | None) -> str:
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     s = s.replace("’", "'").replace("&", " y ")
     s = re.sub(r"[^a-z0-9%]+", " ", s.replace("'", "")).strip()
+    s = re.sub(r"\b(\d+)x(\d+)", r"\1 x \2", s)   # "3X75ML" = "3 x 75 ml"
     s = re.sub(r"\b(\d+) mm\b", r"\1mm", s)   # calibre de legumbres: "6 mm" = "6MM"
     return _ABBR_RX.sub(lambda m: _ABBR[m.group()], s)
 
@@ -104,6 +106,21 @@ def brand_key(brand: str | None) -> str:
 
 _MEASURE = re.compile(
     r"\b\d+(?:\s\d+)?\s*(?:g|gr|grs|k|kg|kgs|kilo|kilos|mg|ml|cc|l|lt|lts|un|und|unid|u|x|cm3|m|mts|metros|hojas)\b")
+
+
+# Palabras que describen el tipo de producto y que cada cadena pone o no ("JUGO SUEROX" / "Bebida
+# Isotónica Suerox"). Solo se ignoran al comparar tiendas que publican únicamente el nombre, y siempre
+# con la misma marca, el mismo contenido y las mismas variantes. Auditadas con AUDIT-S9-MISS.
+DESCRIPTIVE = TYPE_ONLY | {"isotonica", "energetica", "hidratante", "gaseosa", "relleno", "piso", "untable",
+                           "dip", "azucarada", "corbata", "huevo", "barra"}
+# Variantes que cambian el producto aunque solo una cadena las escriba
+_STRONG = {"light", "zero", "diet", "descremada", "semidescremada", "deslactosada", "zerolacto", "integral",
+           "retornable", "reserva", "gran", "extra"}
+
+
+def _core(name: str, brand: str | None) -> set[str]:
+    t = tokens(name, brand) - DESCRIPTIVE
+    return t - {"leche"} if "chocolate" in t else t      # "Chocolate de leche Orly" = "Orly chocolate"
 
 
 def _strip_measures(n: str) -> str:
@@ -122,7 +139,7 @@ def tokens(name: str, brand: str | None) -> set[str]:
 def variant_sig(name: str) -> frozenset[str]:
     # sin medidas: la "g" de "394 g" no es la talla G (y "394 GR" no la tendría)
     n = _strip_measures(norm(name))
-    sig = {t for t in n.split() if t in VARIANT}
+    sig = {v for t in n.split() for v in (t if t in VARIANT else _singular(t),) if v in VARIANT}
     sig |= {f"sin_{m}" for m in _SIN.findall(n)}
     sig |= {f"con_{m}" for m in _CON.findall(n)}
     # "sin azucar" no debe contar también "azucar" suelto
@@ -262,6 +279,21 @@ def add_species(rows: list[dict]) -> list[dict]:
             for r in rows]
 
 
+def _brand_lines(rows: list[dict]) -> dict[str, str]:
+    """Palabras que en las cadenas con marca aparecen siempre con la misma: palabra -> marca."""
+    seen: dict[str, set[str]] = defaultdict(set)
+    stores: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        k = brand_key(r.get("brand"))
+        if not k or r.get("marketplace"):
+            continue
+        for t in set(norm(r["name"]).split()):
+            if len(t) >= 4 and t.isalpha() and t not in STOP and t not in VARIANT and t not in _NOT_BRAND:
+                seen[t].add(k)
+                stores[t].add(r["store"])
+    return {t: next(iter(b)) for t, b in seen.items() if len(b) == 1 and len(stores[t]) >= 2}
+
+
 def infer_brands(rows: list[dict]) -> list[dict]:
     """Productos sin marca (ej. Super9, que solo publica el nombre): deduce la marca buscando
     en el nombre alguna marca conocida de las otras cadenas, también si allá se escribe junta
@@ -277,6 +309,7 @@ def infer_brands(rows: list[dict]) -> list[dict]:
         words = norm(r.get("brand")).split()
         if len(k) >= 3 and not all(w in STOP or w in VARIANT or w in _NOT_BRAND or w.isdigit() for w in words):
             known.add(k)
+    lines = _brand_lines(rows)
     out = []
     for r in rows:
         if r.get("brand") or not known:
@@ -286,7 +319,11 @@ def infer_brands(rows: list[dict]) -> list[dict]:
         found = {brand_key(" ".join(w[i:i + n])): " ".join(w[i:i + n])
                  for n in range(1, 5) for i in range(len(w) - n + 1)}
         brands = sorted((k for k in found if k in known), key=lambda k: (-len(k), k))
-        out.append({**r, "brand": found[brands[0]], "brands": brands} if brands else r)
+        # línea que solo existe en una marca ("GALLETA FRAC" -> Costa, "ORLY" -> Ambrosoli)
+        extra = sorted({lines[t] for t in w if t in lines} - set(brands))
+        if brands or extra:
+            r = {**r, "brand": found[brands[0]] if brands else extra[0], "brands": brands + extra}
+        out.append(r)
     return out
 
 
@@ -296,7 +333,15 @@ def _brand_for(x: dict, y: dict) -> str | None:
     return y["brand"] if ky and ky in x.get("brands", ()) else x.get("brand")
 
 
+def same_core(x: dict, y: dict) -> bool:
+    """Mismos nombres una vez quitado el tipo de producto (sin contar marca, envase ni orden)."""
+    a, b = _core(x["name"], _brand_for(x, y)), _core(y["name"], _brand_for(y, x))
+    return bool(a) and a == b and variant_sig(x["name"]) == variant_sig(y["name"])
+
+
 def same_row(x: dict, y: dict) -> bool:
+    if (x.get("brands") or y.get("brands")) and same_core(x, y):
+        return True
     return same_product(x["name"], _brand_for(x, y), y["name"], _brand_for(y, x))
 
 
@@ -308,10 +353,32 @@ def identical_names(rows: list[dict]) -> bool:
     """¿Todos los nombres de un grupo YA armado dicen lo mismo? No cuentan la marca, el envase, el
     orden ni el tipo de producto o animal que una cadena escribe y otra no."""
     rows = infer_brands(rows)
-    loose = TYPE_ONLY | SPECIES
     return all(variant_sig(x["name"]) - SPECIES == variant_sig(y["name"]) - SPECIES
-               and tokens(x["name"], _brand_for(x, y)) - loose == tokens(y["name"], _brand_for(y, x)) - loose
+               and _core(x["name"], _brand_for(x, y)) - SPECIES == _core(y["name"], _brand_for(y, x)) - SPECIES
                for i, x in enumerate(rows) for y in rows[i + 1:])
+
+
+def price_outliers(rows: list[dict], method: str) -> set[str]:
+    """Claves que hay que sacar de un grupo porque su precio no es creíble (todas = se deshace el grupo).
+
+    Límites entre el más caro y el más barato: 2,5x si lo confirma el código de barras; 1,8x si fue por
+    nombre; 4x si los nombres dicen exactamente lo mismo. Un producto sin marca (Super9) que se pasa sale
+    solo: no arrastra la comparación de las demás cadenas."""
+    rows = infer_brands(rows)
+    solo = [r for r in rows if r.get("brands")] if method != "ean" else []
+    rest = [r for r in rows if r not in solo]
+
+    def ratio(lst):
+        ps = [r["price"] for r in lst if r["price"]]
+        return max(ps) / min(ps) if ps else 1.0
+    eans = [({r.get("ean")} | set((r.get("alt_eans") or "").split(","))) - {None, ""} for r in rest]
+    by_code = method == "ean" or (len(eans) > 1 and bool(set.intersection(*eans)))
+    if ratio(rest) > (2.5 if by_code else 4.0 if identical_names(rest) else 1.8):
+        return {r["key"] for r in rows}
+    out = {r["key"] for r in solo
+           if ratio(rest + [r]) > (4.0 if any(identical_names([r, y]) for y in rest) else max(1.8, ratio(rest)))}
+    left = [r for r in rows if r["key"] not in out]
+    return out if len({r["store"] for r in left}) > 1 else {r["key"] for r in rows}
 
 
 def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
@@ -357,13 +424,16 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
 
         Un producto suelto de una tienda sin marca (Super9) frente a un grupo que el EAN ya confirmó:
         basta calzar con uno, porque el código dice que los demás son el mismo aunque cada cadena lo
-        escriba a su manera. Pero ninguno puede decir una variante (light, sabor…) que Super9 no dice."""
+        escriba a su manera. Pero ninguno puede decir una variante fuerte (light, retornable…) que
+        Super9 no dice, ni la mayoría cualquier otra (Lider agrega "lima limón" a la Sprite: vale)."""
         for solo, g in ((ga, gb), (gb, ga)):
             if len(solo) == 1 and solo[0].get("brands") and all(y["key"] in ean_matched for y in g):
                 x = solo[0]
                 mine = variant_sig(x["name"])
+                more = Counter(v for y in g for v in variant_sig(y["name"]) - mine - HARMLESS)
                 return (any(_row_key(x, y) and _row_key(x, y) == _row_key(y, x) and same_row(x, y) for y in g)
-                        and not any(variant_sig(y["name"]) - mine - HARMLESS for y in g))
+                        and not any(n * 2 > len(g) or v in _STRONG or v.startswith("sin_")
+                                    for v, n in more.items()))
         for x in ga:
             for y in gb:
                 if x["key"] in ean_matched and y["key"] in ean_matched:
