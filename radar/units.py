@@ -22,6 +22,7 @@ _UNIT_MAP = {
 _NUM = r"(\d+(?:[.,]\d+)?)"
 _UNITS = "|".join(sorted(map(re.escape, _UNIT_MAP), key=len, reverse=True))
 _RX_PACK = re.compile(rf"(\d+)\s*(?:x|X|×)\s*{_NUM}\s*({_UNITS})\b", re.I)
+_RX_PACK_OF = re.compile(rf"(\d+)\s*(?:unidades|und|un)\.?\s*de\s*{_NUM}\s*({_UNITS})\b", re.I)   # "6 un de 200 ml"
 _RX_PACK_WORD = re.compile(r"\b(?:pack|caja|display|six\s*pack)\s*(?:de\s*)?(\d+)\b", re.I)
 _RX_SIMPLE = re.compile(rf"{_NUM}\s*({_UNITS})\b", re.I)
 _RX_BULK = re.compile(r"(?:\bx\s*kg\b|\bpor\s+kilo\b|\bgranel\b|\ba\s+granel\b)", re.I)
@@ -55,7 +56,7 @@ def parse_content(text: str | None) -> Content | None:
     t = " " + text.replace(" ", " ") + " "
     if _RX_BULK.search(t):
         return Content(amount=1000, base="g", pack=1, bulk=True)
-    m = _RX_PACK.search(t)
+    m = _RX_PACK.search(t) or _RX_PACK_OF.search(t)
     if m:
         n, qty, unit = int(m.group(1)), _num(m.group(2)), m.group(3).lower()
         base, mult = _UNIT_MAP[unit]

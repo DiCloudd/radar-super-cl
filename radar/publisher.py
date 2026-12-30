@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .analysis import Finding, analyze
-from .matcher import group_products, identical_names
+from .matcher import group_products, price_outliers
 from .models import now_iso
 from .storage import Storage
 from .units import parse_content, unit_price
@@ -136,6 +136,7 @@ def queue_gangas(st: Storage, findings, by_key: dict, imper: set[str], now: date
                       (now.isoformat(), f.key, "ganga",
                        json.dumps({"name": p["name"], "store": p["store"], "url": p["url"], "price": f.price,
                                    "why": f.basis, "image": p.get("image")}, ensure_ascii=False)))
+        print(f"AUDIT-GANGA {p['store']} {p['name'][:60]} ${round(f.price)} · {f.basis}")
         n += 1
     st.commit()
     return n
@@ -226,7 +227,7 @@ def missing_matches(lonely: list[dict], rows: list[dict], top: int = 3) -> list[
         t = tokens(x["name"], None)
         near = sorted(((similarity(t, o), y) for o, y in by_size.get(size(x), [])), key=lambda c: -c[0])[:top]
         out.append((x["name"], x["price"], [f"{y['store']} {y['name'][:60]} [{y['brand'] or ''}] ${round(y['price'] or 0)}"
-                                            for s, y in near if s >= 0.25]))
+                                            for s, y in near if s >= 0.15]))
     return out
 
 
@@ -243,11 +244,11 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     for k, g in groups.items():
         members[g].append(by_key[k])
     for g, lst in list(members.items()):
-        prices = [x["price"] for x in lst if x["price"]]
-        limit = 2.5 if method[g] == "ean" else 4.0 if identical_names(lst) else 1.8
-        if len(prices) < 2 or max(prices) > limit * min(prices):
-            for x in lst:
-                groups.pop(x["key"], None)
+        bad = price_outliers(lst, method[g]) if any(x["price"] for x in lst) else {x["key"] for x in lst}
+        for k in bad:
+            groups.pop(k, None)
+        members[g] = [x for x in lst if x["key"] not in bad]
+        if not members[g]:
             members.pop(g)
 
     # auditoría del match por nombre de tiendas sin marca ni EAN (Super9): datos públicos de productos

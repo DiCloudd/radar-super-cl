@@ -273,3 +273,49 @@ def test_brandless_product_joins_ean_group():
     assert g["9:1"] == g["j:1"] == g["l:1"]
     l["name"] = "Bebida Pap Zero 1.25 L"          # el código revela una variante que Super9 no dice
     assert "9:1" not in _pairs(j, l, s9)
+
+
+@pytest.mark.parametrize("s9,store_name,brand", [
+    # primera vuelta real (30-12-2026): quedaban en AUDIT-S9-MISS
+    ("JUGO SUEROX LIMON PICA 630 ML", "Bebida Isotónica Suerox Limón de Pica 630 ml", "Suerox"),
+    ("SCORE GORILLA ZERO 473ML LATA", "Bebida Energética Score Gorilla Zero 473 cc", "Score"),
+    ("NECTAR WATTS PIÑA 6 X 200 CC.", "Pack néctar Watt's piña 6 un de 200 ml", "Watts"),
+    ("CREMA DENTAL COLGATE 3X75ML TRIPLE ACCION", "Pasta dental Colgate triple acción 3 un de 75 ml", "Colgate"),
+    ("SPAGHETTI 5 TALLIANI 400 G.", "Spaghetti N°5 Talliani Al Huevo 400 g", "Talliani"),
+    ("LIMPIAPISOS DESINFECTANTE VIRUTEX 900ML LAVANDA", "Limpiador Líquido Desinfectante Virutex Lavanda 900 ml", "Virutex"),
+    ("SALSA TOMATE LUCCHETTI ITALIANA DP.200 G.", "Salsa de Tomates Lucchetti Italiana Doypack 200 g", "Lucchetti"),
+])
+def test_super9_second_pass(s9, store_name, brand):
+    assert "9:1" in _pairs(row("j:1", "jumbo", store_name, brand), row("9:1", "super9", s9, None))
+
+
+@pytest.mark.parametrize("s9,store_name,brand", [
+    ("COCA COLA 3LT DESECHABLE", "Bebida Coca Cola retornable 3 L + Envase", "Coca-Cola"),   # sí se había unido
+    ("NECTAR WATTS NARANJA LIGHT 6 X 200CC", "Pack néctar Watt's naranja 6 un de 200 ml", "Watts"),
+    ("SPAGHETTI 5 INTEGRAL 400G TALLIANI", "Spaghetti N°5 Talliani Al Huevo 400 g", "Talliani"),
+    ("PISCO ALTO DEL CARMEN 1LT 35GL", "Pisco Alto del Carmen Especial 35° Botella 1 L", "Alto del Carmen"),
+    ("HARINA LINDEROS SIN POLVO 1 KG", "Harina Selecta sin polvos 1 Kg", "Selecta"),
+])
+def test_super9_second_pass_must_not_match(s9, store_name, brand):
+    assert not _pairs(row("j:1", "jumbo", store_name, brand), row("9:1", "super9", s9, None))
+
+
+def test_product_line_implies_brand():
+    a = row("j:1", "jumbo", "Galleta Frac Clásica 110 g", "Costa")
+    b = row("s:1", "santaisabel", "Galleta Frac Clásica 110 g", "Costa")
+    g = _pairs(a, b, row("9:1", "super9", "GALLETA FRAC CLASICA 110GR", None))
+    assert g["9:1"] == g["j:1"] == g["s:1"]
+
+
+def test_price_outlier_leaves_alone():
+    from radar.matcher import price_outliers
+    def p(price, *a, **k):
+        return {**row(*a, **k), "price": price}
+    a = p(2000, "j:1", "jumbo", "Mayonesa Kraft Frasco 394 g", "Kraft", ean="7801111111111")
+    b = p(2200, "s:1", "santaisabel", "Mayonesa Kraft Receta Casera 394 g", "Kraft", ean="7801111111111")
+    c = p(900, "9:1", "super9", "MAYONESA KRAFT 394 GR FRASCO", None)
+    assert price_outliers([a, b, c], "nombre") == set()                    # mismo nombre que Jumbo: oferta real
+    c["name"] = "MAYONESA KRAFT RICA 394 GR"
+    assert price_outliers([a, b, c], "nombre") == {"9:1"}                  # dudoso: sale solo
+    a["price"] = 9000
+    assert price_outliers([a, b, c], "nombre") == {"j:1", "s:1", "9:1"}
