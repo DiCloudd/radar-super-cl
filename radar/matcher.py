@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from .super9_names import canonical
 from .units import is_small_format, parse_content
 
 STOP = set("""
@@ -112,7 +113,7 @@ _MEASURE = re.compile(
 # Isotónica Suerox"). Solo se ignoran al comparar tiendas que publican únicamente el nombre, y siempre
 # con la misma marca, el mismo contenido y las mismas variantes. Auditadas con AUDIT-S9-MISS.
 DESCRIPTIVE = TYPE_ONLY | {"isotonica", "energetica", "hidratante", "gaseosa", "relleno", "piso", "untable",
-                           "dip", "azucarada", "corbata", "huevo", "barra"}
+                           "dip", "azucarada", "corbata", "huevo", "barra", "frita"}
 # Variantes que cambian el producto aunque solo una cadena las escriba
 _STRONG = {"light", "zero", "diet", "descremada", "semidescremada", "deslactosada", "zerolacto", "integral",
            "retornable", "reserva", "gran", "extra"}
@@ -302,6 +303,8 @@ def infer_brands(rows: list[dict]) -> list[dict]:
     Las reglas estrictas del match por nombre siguen aplicando igual."""
     # una "marca" que es el nombre de la propia tienda (Shopify: "Supermercados el 9") no es marca
     rows = [{**r, "brand": None} if "supermercado" in norm(r.get("brand")) else r for r in rows]
+    rows = [{**r, "name": canonical(r["name"])} if r.get("store") == "super9" and not r.get("brand") else r
+            for r in rows]
     rows = [_nutri_balance(r) for r in rows]
     known: set[str] = set()
     for r in rows:
@@ -336,6 +339,8 @@ def _brand_for(x: dict, y: dict) -> str | None:
 def same_core(x: dict, y: dict) -> bool:
     """Mismos nombres una vez quitado el tipo de producto (sin contar marca, envase ni orden)."""
     a, b = _core(x["name"], _brand_for(x, y)), _core(y["name"], _brand_for(y, x))
+    if not a and not b:      # "INCA KOLA 3 L" / "Bebida Inca Kola 3 L": no queda más que la marca
+        a, b = {"-"}, {"-"}
     return bool(a) and a == b and variant_sig(x["name"]) == variant_sig(y["name"])
 
 
