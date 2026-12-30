@@ -4,7 +4,8 @@
 - products.json: catálogo completo con id de grupo (para el buscador con comparación).
 
 Comparación: matcher (EAN primero; nombre+marca+contenido exacto después). Grupos cuyo más caro
-cuesta >2,5× el más barato se ocultan (y >1,8× si el grupo se armó por nombre).
+cuesta >2,5× el más barato se ocultan. Si el grupo se armó por nombre el límite es 1,8×, salvo que
+los nombres digan exactamente lo mismo: ahí la diferencia es una oferta real y se acepta hasta 4×.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .analysis import Finding, analyze
-from .matcher import group_products
+from .matcher import group_products, identical_names
 from .models import now_iso
 from .storage import Storage
 from .units import parse_content, unit_price
@@ -27,7 +28,7 @@ STORE_NAMES = {"lider": "Lider", "jumbo": "Jumbo", "santaisabel": "Santa Isabel"
 STORE_NOTES = {
     "unimarc": "Bloquea las IPs de GitHub (Akamai). Se integra con el nodo opcional en Chile.",
     "alvi": "Mayorista SMU. Bloquea las IPs de GitHub (Akamai). Se integra con el nodo opcional en Chile.",
-    "super9": "Lista; hoy su tienda online no publica productos (vende en locales de O'Higgins y Maule).",
+    "super9": "Solo publica el nombre del producto (sin marca ni código): se compara por nombre.",
     "tottus": "Integración lista; se activa cuando Tottus habilite la llave de socio en su Cloudflare.",
 }
 
@@ -94,6 +95,8 @@ def _tg_status(st: Storage) -> dict:
 
 IMPERDIBLE_CROSS = 0.60   # Godzilla/ganga solo avisa si queda <= 60% del más barato en OTRAS cadenas
 IMPERDIBLE_GANGA = 45     # ganga con >= 45% menos que la mediana de otras cadenas
+GANGA_ALERTS_DAY = 10     # máximo de gangas por Telegram cada 24 h (las mejores primero)
+GANGA_REPEAT_DAYS = 14    # la misma ganga no se repite antes de esto, salvo que baje otro 10%
 
 
 def imperdibles(findings, by_key, groups, members) -> set[str]:
@@ -104,13 +107,38 @@ def imperdibles(findings, by_key, groups, members) -> set[str]:
     for f in findings:
         if f.kind in ("error", "pack"):
             out.add(f.key)
-        elif f.kind == "godzilla":
+        elif f.kind == "godzilla" or (f.kind == "ganga" and f.pct >= IMPERDIBLE_GANGA):
             x = by_key[f.key]
             others = [o["price"] for o in members.get(groups.get(f.key), []) if o["store"] != x["store"]
                       and not o["marketplace"] and o["in_stock"]]
             if others and f.price <= IMPERDIBLE_CROSS * min(others):
                 out.add(f.key)
     return out
+
+
+def queue_gangas(st: Storage, findings, by_key: dict, imper: set[str], now: datetime | None = None) -> int:
+    """Encola por Telegram las gangas imperdibles, de a poco: tope diario y sin repetir."""
+    now = now or datetime.now(timezone.utc)
+    day = (now - timedelta(hours=24)).isoformat()
+    room = GANGA_ALERTS_DAY - st.db.execute(
+        "SELECT COUNT(*) FROM alerts WHERE kind='ganga' AND ts >= ?", (day,)).fetchone()[0]
+    since = (now - timedelta(days=GANGA_REPEAT_DAYS)).isoformat()
+    last = {r["product_key"]: json.loads(r["payload"])["price"] for r in st.db.execute(
+        "SELECT product_key, payload FROM alerts WHERE kind='ganga' AND ts >= ? ORDER BY id", (since,))}
+    n = 0
+    for f in sorted((f for f in findings if f.kind == "ganga" and f.key in imper), key=lambda f: -f.pct):
+        if n >= room:
+            break
+        if f.key in last and f.price > 0.9 * last[f.key]:
+            continue
+        p = by_key[f.key]
+        st.db.execute("INSERT INTO alerts(ts, product_key, kind, payload, sent) VALUES(?,?,?,?,0)",
+                      (now.isoformat(), f.key, "ganga",
+                       json.dumps({"name": p["name"], "store": p["store"], "url": p["url"], "price": f.price,
+                                   "why": f.basis, "image": p.get("image")}, ensure_ascii=False)))
+        n += 1
+    st.commit()
+    return n
 
 
 def tg_snapshot(findings, imper: set[str], by_key: dict, members: dict) -> dict:
@@ -179,6 +207,29 @@ def _record_errors(st: Storage, findings, by_key, imperdible: set[str] | None = 
     st.commit()
 
 
+def missing_matches(lonely: list[dict], rows: list[dict], top: int = 3) -> list[tuple[str, float, list[str]]]:
+    """Para cada producto que quedó sin comparar, los más parecidos de las otras cadenas con el mismo
+    contenido (solo para el registro: muestra qué falta por reconocer)."""
+    from .matcher import similarity, tokens
+    by_size: dict[tuple, list[tuple[set, dict]]] = defaultdict(list)
+
+    def size(x):
+        c = parse_content(x["net_content"] or x["name"])
+        return (c.base, round(c.amount)) if c else None
+    sizes = {size(x) for x in lonely} - {None}
+    stores = {x["store"] for x in lonely}
+    for x in rows:
+        if x["store"] not in stores and not x["marketplace"] and size(x) in sizes:
+            by_size[size(x)].append((tokens(f"{x['name']} {x['brand'] or ''}", None), x))
+    out = []
+    for x in lonely:
+        t = tokens(x["name"], None)
+        near = sorted(((similarity(t, o), y) for o, y in by_size.get(size(x), [])), key=lambda c: -c[0])[:top]
+        out.append((x["name"], x["price"], [f"{y['store']} {y['name'][:60]} [{y['brand'] or ''}] ${round(y['price'] or 0)}"
+                                            for s, y in near if s >= 0.25]))
+    return out
+
+
 def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -193,7 +244,7 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
         members[g].append(by_key[k])
     for g, lst in list(members.items()):
         prices = [x["price"] for x in lst if x["price"]]
-        limit = 1.8 if method[g] == "nombre" else 2.5
+        limit = 2.5 if method[g] == "ean" else 4.0 if identical_names(lst) else 1.8
         if len(prices) < 2 or max(prices) > limit * min(prices):
             for x in lst:
                 groups.pop(x["key"], None)
@@ -205,6 +256,11 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     for g in s9[:60]:
         print("AUDIT-S9 " + " || ".join(f"{x['store']} {x['name'][:45]} ${round(x['price'] or 0)}"
                                         for x in sorted(members[g], key=lambda y: y["store"])))
+
+    miss = missing_matches([x for x in rows if x["store"] == "super9" and x["key"] not in groups], rows)
+    print(f"AUDIT-S9-MISS sin comparar: {len(miss)}")
+    for name, price, near in miss:
+        print(f"AUDIT-S9-MISS {name[:60]} ${round(price or 0)} ?? " + " || ".join(near))
 
     # auditoría del match por nombre en general: muestra al azar (cambia en cada vuelta)
     import random
@@ -243,6 +299,7 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
                  for a in absurd if by_key[a.key]["in_stock"]]
     imper = imperdibles(findings, by_key, groups, members)
     _record_errors(st, findings, by_key, imper)
+    print("gangas a Telegram:", queue_gangas(st, findings, by_key, imper))
 
     # comparables ordenados por ahorro
     compare = []

@@ -43,6 +43,9 @@ def render(kind: str, p: dict) -> str:
         return (f"🚨 <b>¡Volvió el stock!</b>\n{esc(p['name'])}\n<b>{fmt(p['price'])}</b> en {store}"
                 f" (vigilado a {fmt(p['was_price'])}{' · ' + esc(p['reason']) if p.get('reason') else ''})\n"
                 f"<a href=\"{esc(p['url'])}\">Ver en {store}</a>")
+    if kind == "ganga":
+        return (f"🔥 <b>Ganga</b>\n{esc(p['name'])}\n<b>{fmt(p['price'])}</b> en {store} · {esc(p.get('why', ''))}\n"
+                f"<a href=\"{esc(p['url'])}\">Ver en {store}</a>")
     if kind in ("error", "godzilla", "pack"):
         icon = {"error": "💥 <b>Posible error de precio</b>", "godzilla": "🦖 <b>Godzilla</b>",
                 "pack": "📦 <b>Pack a precio de unidad</b>"}[kind]

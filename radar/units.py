@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 _UNIT_MAP = {
     "g": ("g", 1), "gr": ("g", 1), "grs": ("g", 1), "gramos": ("g", 1), "grams": ("g", 1),
-    "kg": ("g", 1000), "kgs": ("g", 1000), "kilo": ("g", 1000), "kilos": ("g", 1000),
+    "k": ("g", 1000), "kg": ("g", 1000), "kgs": ("g", 1000), "kilo": ("g", 1000), "kilos": ("g", 1000),
     "mg": ("g", 0.001),
     "ml": ("ml", 1), "cc": ("ml", 1), "cm3": ("ml", 1), "mls": ("ml", 1),
     "l": ("ml", 1000), "lt": ("ml", 1000), "lts": ("ml", 1000), "litro": ("ml", 1000),
