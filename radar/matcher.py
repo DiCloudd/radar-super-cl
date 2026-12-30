@@ -363,6 +363,16 @@ def identical_names(rows: list[dict]) -> bool:
                for i, x in enumerate(rows) for y in rows[i + 1:])
 
 
+def _related(x: dict, y: dict) -> bool:
+    """Mismo código de barras, pero ¿hablan de lo mismo? Alguna cadena carga códigos equivocados (unos
+    platos infantiles con el código de un aceite): sin ninguna palabra ni marca en común no se unen."""
+    kx, ky = brand_key(x.get("brand")), brand_key(y.get("brand"))
+    if kx and ky and (kx in ky or ky in kx):
+        return True
+    a, b = (tokens(f"{r['name']} {r.get('brand') or ''}", None) for r in (x, y))
+    return not a or not b or bool(a & b)
+
+
 def price_outliers(rows: list[dict], method: str) -> set[str]:
     """Claves que hay que sacar de un grupo porque su precio no es creíble (todas = se deshace el grupo).
 
@@ -394,7 +404,7 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """
     rows = add_species(infer_brands(rows))
     uf = _UF()
-    by_ean: dict[str, str] = {}
+    by_ean: dict[str, list[dict]] = defaultdict(list)
     store_of = {r["key"]: r["store"] for r in rows}
     for r in rows:
         uf.find(r["key"])
@@ -402,10 +412,10 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
             continue   # peso variable: el precio depende del peso real; ni por EAN se compara
         eans = {r.get("ean")} | set((r.get("alt_eans") or "").split(","))
         for e in (e for e in eans if usable_ean(e)):
-            if e in by_ean:
-                uf.union(by_ean[e], r["key"])
-            else:
-                by_ean[e] = r["key"]
+            for other in by_ean[e]:
+                if _related(other, r):
+                    uf.union(other["key"], r["key"])
+            by_ean[e].append(r)
     ean_groups = defaultdict(set)
     for r in rows:
         ean_groups[uf.find(r["key"])].add(r["key"])

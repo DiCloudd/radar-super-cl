@@ -254,7 +254,7 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     # auditoría del match por nombre de tiendas sin marca ni EAN (Super9): datos públicos de productos
     s9 = [g for g, lst in members.items() if any(x["store"] == "super9" for x in lst)]
     print(f"AUDIT-S9 grupos con super9: {len(s9)}")
-    for g in s9[:60]:
+    for g in s9:
         print("AUDIT-S9 " + " || ".join(f"{x['store']} {x['name'][:45]} ${round(x['price'] or 0)}"
                                         for x in sorted(members[g], key=lambda y: y["store"])))
 

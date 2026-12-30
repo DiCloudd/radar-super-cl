@@ -346,3 +346,12 @@ def test_reviewed_names_have_size_and_do_not_shadow():
     assert parse_content(canonical("TE CLUB ORIGINAL 100B")).amount == 100
     assert parse_content(canonical("MAGISTRAL ULTRA LIMON 500M")).amount == 500
     assert canonical("ARROZ HOMAR G2 1K") == "ARROZ HOMAR G2 1K"
+
+
+def test_wrong_barcode_does_not_join_unrelated_products():
+    # caso real de aCuenta: un set de platos con el código de un aceite
+    e = "7801111111111"
+    g = _pairs(row("a:1", "acuenta", "Set de 6 Platos de Colores", "The Baby Nation", ean=e),
+               row("j:1", "jumbo", "Aceite de Maravilla Natura 900 ml", "Natura", ean=e),
+               row("s:1", "santaisabel", "Aceite Natura Maravilla 900 ml", "Natura", ean=e))
+    assert "a:1" not in g and g["j:1"] == g["s:1"]
