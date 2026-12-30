@@ -199,3 +199,77 @@ def test_unknown_extra_word_blocks_match():
                         "Harina Sin Polvos De Hornear Bolsa 1 Kg Mont Blanc", "Mont Blanc")
     assert same_product("Quitamanchas Clorox Colores Vivos 1.8 L", "Clorox",
                         "Quitamanchas Clorox ropa colores vivos 1.8 L", "Clorox")
+
+
+def test_brand_written_together_or_apart():
+    rows = [row("j:1", "jumbo", "Snack Nutribalance Tiritas de Pollo 100 g", "Nutribalance"),
+            row("9:1", "super9", "SNACK NUTRI BALANCE TIRITAS DE POLLO 100GR", None)]
+    g, _ = group_products(rows)
+    assert g["9:1"] == g["j:1"]
+
+
+def test_name_with_two_brands_matches_either():
+    rows = [row("j:1", "jumbo", "Galletas Gretel Chocolate 85 g", "Costa"),
+            row("j:2", "jumbo", "Galletas Gretel Vainilla 85 g", "Gretel"),
+            row("9:1", "super9", "GALLETAS COSTA GRETEL CHOCOLATE 85 GR", None)]
+    g, _ = group_products(rows)
+    assert g["9:1"] == g["j:1"] and "j:2" not in g
+
+
+def test_identical_names():
+    from radar.matcher import identical_names
+    a = row("j:1", "jumbo", "Snack Nutribalance Tiritas de Pollo 100 g", "Nutribalance")
+    assert identical_names([a, row("9:1", "super9", "SNACK NUTRI BALANCE TIRITAS POLLO 100GR", None)])
+    assert not identical_names([a, row("9:1", "super9", "NUTRI BALANCE DELUXE TIRITAS POLLO 100GR", None)])
+
+
+def _pairs(*rows_):
+    g, _ = group_products(list(rows_))
+    return {k: v for k, v in g.items()}
+
+
+@pytest.mark.parametrize("s9,store_name,brand", [
+    # nombres reales del catálogo de super9.cl (30-12-2026) frente a como los escriben las otras cadenas
+    ("COCA COLA ZERO 3LT DESECHABLE", "Bebida Coca-Cola Zero 3 L", "Coca-Cola"),
+    ("BEB.SPRITE 3LT DESECH", "Bebida Sprite 3 L", "Sprite"),
+    ("BEBIDA KEM PINA 1250CC DESECH.", "Bebida Kem Piña 1.25 L", "Kem"),
+    ("HARINA LINDEROS SIN POLVO 1 KG", "Harina Linderos Sin Polvos 1 kg", "Linderos"),
+    ("LENTEJAS HOMAR 6MM 1 KILO", "Lentejas Homar 6 mm 1 kg", "Homar"),
+    ("VINO DOÑA DOMINGA SYRAH 750 CC", "Vino Doña Dominga Syrah 13.5° 750 cc", "Doña Dominga"),
+    ("CREMA DENTAL PEPSODENT TRIPLE ACCION 90 G", "Pasta Dental Pepsodent Triple Acción 90 g", "Pepsodent"),
+])
+def test_super9_real_names(s9, store_name, brand):
+    g = _pairs(row("j:1", "jumbo", store_name, brand), row("9:1", "super9", s9, None))
+    assert g.get("9:1") and g["9:1"] == g["j:1"]
+
+
+@pytest.mark.parametrize("s9,store_name,brand", [
+    ("COCA COLA 3LT DESECHABLE", "Bebida Coca-Cola Zero 3 L", "Coca-Cola"),
+    ("HARINA CON POLVO 1KG EL PERAL", "Harina El Peral Sin Polvos 1 kg", "El Peral"),
+    ("TALLARIN 77 TALLIANI 400 G.", "Tallarín 78 Talliani 400 g", "Talliani"),
+    ("VINO TORO DE PIEDRA CARMENERE 14.5GL 750 ML", "Vino Toro de Piedra Gran Reserva Carmenere 750 ml", "Toro de Piedra"),
+    ("DETERGENTE LIQUIDO ARIEL DOWNY 1.8 L", "Detergente Líquido Ariel Doble Poder 1.8 L", "Ariel"),
+    ("FANTA ZERO 3 LTS.DESECHABLE", "Bebida Fanta 3 L", "Fanta"),
+])
+def test_super9_real_names_that_must_not_match(s9, store_name, brand):
+    assert not _pairs(row("j:1", "jumbo", store_name, brand), row("9:1", "super9", s9, None))
+
+
+def test_nutri_balance_snack():
+    s9 = row("9:1", "super9", "NUTRI BALANCE TIRITAS DE POLLO 100GR", None)
+    dog = row("l:1", "lider", "Snack Premios Para Perros Tiritas De Pollo Nutribalance 100g", "Animal Planet")
+    cat = row("l:2", "lider", "Snack Premios Para Gatos Tiritas De Pollo Nutribalance 100g", "Nutribalance")
+    small = row("l:3", "lider", "Snack Premios Para Gatos Trozos De Salmón Con Pollo Nutribalance 65g", "Nutribalance")
+    assert _pairs(s9, dog, small)["9:1"] == _pairs(s9, dog, small)["l:1"]
+    assert "9:1" not in _pairs(s9, dog, cat)      # hay de perro y de gato: no se sabe cuál es
+    assert not _pairs(row("9:2", "super9", "NUTRI BALANCE TROZOS SALMON CON POLLO 100G", None), small)  # 65 g ≠ 100 g
+
+
+def test_brandless_product_joins_ean_group():
+    j = row("j:1", "jumbo", "Bebida Pap 1.25 L", "Pap", ean="7801620001111")
+    l = row("l:1", "lider", "Pap Gaseosa Botella Familiar Retro 1.25 L", "Pap", ean="7801620001111")
+    s9 = row("9:1", "super9", "BEBIDA PAP 1250CC DESECH.", None)
+    g = _pairs(j, l, s9)
+    assert g["9:1"] == g["j:1"] == g["l:1"]
+    l["name"] = "Bebida Pap Zero 1.25 L"          # el código revela una variante que Super9 no dice
+    assert "9:1" not in _pairs(j, l, s9)

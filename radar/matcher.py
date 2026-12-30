@@ -26,7 +26,7 @@ botella botellas desechable retornable lata latas bolsa bolsas caja cajas doypac
 sachet sobre bandeja envase pote vidrio pet tetra tetrapak display formato familiar
 original clasico clasica tradicional nuevo nueva oferta promo cl chile mas
 congelado congelada congelados congeladas cong envasado envasada liquido liquida sabor pouch granulado
-porcion porciones aprox
+porcion porciones aprox vnr dp bot drenado neto
 g gr grs gramos kg kgs kilo kilos ml cc lt lts l litro litros cm3 mg
 """.split())
 
@@ -51,6 +51,11 @@ extra ultra plus max mega clinical sport intense intenso suave fuerte xl xxl inv
 castrado castrados esterilizado esterilizados medianos grandes pequenos controlados
 salsa gelatina pate souffle terrine trozos pure mousse
 """.split())
+def _singular(t: str) -> str:
+    """"galletas" = "galleta", "tiritas" = "tirita"."""
+    return t[:-1] if len(t) > 4 and t.endswith("s") and not t.endswith("ss") else t
+
+
 # Palabras que pueden sobrar en un solo nombre sin cambiar el producto (auditadas con datos reales
 # de la nube: AUDIT-EXTRA). Cualquier otra palabra de más deja el par SIN comparar.
 HARMLESS = set("""
@@ -59,11 +64,27 @@ barra snack antitranspirante antitraspirante fijador mug liofilizado polvo frita
 exoticos pro hidrata smooth cassata white matic crema bebida jugo galletas galleta detergente
 shampoo acondicionador desodorante spray limpiador jabon pasta dental cafe instantaneo granulado
 vino licor helado postre papas fideos instantaneos alimento humedo seco gato perro adulto
-ambiental liquido gel pote tarro bolsa botella lata caja frasco pouch sachet
+ambiental liquido gel pote tarro bolsa botella lata caja frasco pouch sachet premio
 """.split())
+HARMLESS |= {_singular(w) for w in HARMLESS}
+# Tipo de producto que una cadena escribe y otra no ("COCA COLA ZERO 3LT" / "Bebida Coca-Cola Zero 3 L"):
+# lo único que se acepta de más cuando el nombre es muy corto.
+SPECIES = {"perro", "gato"}
+TYPE_ONLY = {"bebida", "snack", "premio", "alimento", "galleta", "pasta", "fideo", "jugo"}
 # sin "gas" con y sin gas distintos: "con gas" vs "sin gas" se detecta por el par
 _SIN = re.compile(r"\bsin\s+(azucar|gas|lactosa|sal|alcohol|gluten)\b")
 _CON = re.compile(r"\bcon\s+(gas|sal|alcohol)\b")
+
+
+# Misma palabra escrita distinto (Pepsodent Xtra/Extra) y abreviaturas del catálogo real de Super9
+_ABBR = {"xtra": "extra", "desech": "desechable", "beb": "bebida", "dzno": "durazno", "mzna": "manzana",
+         "liq": "liquido", "liof": "liofilizado", "deo": "desodorante", "polvos": "polvo",
+         "perros": "perro", "gatos": "gato",
+         "dr": "drenado", "lavavajillas": "lavalozas", "lava vajillas": "lavalozas",
+         "crema dental": "pasta dental"}
+_ABBR_RX = re.compile(r"\b(?:" + "|".join(sorted(_ABBR, key=len, reverse=True)) + r")\b")
+# graduación alcohólica: "14.5GL", "13°", "14.0% GL" (unas cadenas la ponen y otras no)
+_DEGREES = re.compile(r"\d+(?:[.,]\d+)?\s*(?:°|º|%?\s*gl\b)", re.I)
 
 
 def norm(s: str | None) -> str:
@@ -71,7 +92,8 @@ def norm(s: str | None) -> str:
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     s = s.replace("’", "'").replace("&", " y ")
     s = re.sub(r"[^a-z0-9%]+", " ", s.replace("'", "")).strip()
-    return re.sub(r"\bxtra\b", "extra", s)   # misma palabra escrita distinto (Pepsodent Xtra/Extra)
+    s = re.sub(r"\b(\d+) mm\b", r"\1mm", s)   # calibre de legumbres: "6 mm" = "6MM"
+    return _ABBR_RX.sub(lambda m: _ABBR[m.group()], s)
 
 
 def brand_key(brand: str | None) -> str:
@@ -81,7 +103,7 @@ def brand_key(brand: str | None) -> str:
 
 
 _MEASURE = re.compile(
-    r"\b\d+(?:\s\d+)?\s*(?:g|gr|grs|kg|kgs|mg|ml|cc|l|lt|lts|un|und|unid|u|x|cm3|m|mts|metros|hojas)\b")
+    r"\b\d+(?:\s\d+)?\s*(?:g|gr|grs|k|kg|kgs|kilo|kilos|mg|ml|cc|l|lt|lts|un|und|unid|u|x|cm3|m|mts|metros|hojas)\b")
 
 
 def _strip_measures(n: str) -> str:
@@ -90,10 +112,10 @@ def _strip_measures(n: str) -> str:
 
 def tokens(name: str, brand: str | None) -> set[str]:
     # quitar solo medidas "250 g", "1 5 l", "6 x" (van en el contenido); otros números se conservan
-    n = _strip_measures(norm(name))
+    n = _strip_measures(norm(_DEGREES.sub(" ", name or "")))
     bt = set(norm(brand).split())
     bk = brand_key(brand)   # "CocaCola" / "Coca-Cola" -> "cocacola": quita "coca" y "cola" del nombre
-    return {t for t in n.split()
+    return {_singular(t) for t in n.split()
             if (t not in STOP and t not in bt and not (len(t) >= 3 and t in bk) and len(t) > 1) or t in VARIANT}
 
 
@@ -153,6 +175,11 @@ def same_product(n1: str, b1: str | None, n2: str, b2: str | None) -> bool:
     if variant_sig(n1) != variant_sig(n2):
         return False
     a, b = tokens(n1, b1), tokens(n2, b2)
+    extra = a ^ b
+    if a and b and extra and (a < b or b < a):
+        # un nombre contiene al otro: lo que sobra debe ser todo inofensivo
+        if extra <= TYPE_ONLY or (len(extra) <= 2 and min(len(a), len(b)) >= 3 and extra <= HARMLESS):
+            return True
     # como máximo UNA palabra significativa distinta por lado (ej. "Limpieza Profunda" vs
     # "Salud Completa" son productos distintos aunque compartan marca y tamaño)
     if not (similarity(a, b) >= 0.6 and len(a - b) <= 1 and len(b - a) <= 1):
@@ -198,39 +225,93 @@ super campo casa granja mar sur norte chile chileno chilena hogar bebida jugo ga
 """.split())
 
 
+def _nutri_balance(r: dict) -> dict:
+    """Nutri Balance es una línea de Animal Planet: unas cadenas ponen una como marca y otras la otra."""
+    if brand_key(r.get("brand")) in ("animalplanet", "nutribalance", "animalplanetnutribalance") and \
+            "nutribalance" in norm(f"{r.get('brand')} {r['name']}").replace(" ", ""):
+        return {**r, "brand": "Nutri Balance", "name": re.sub(r"(?i)\banimal\s+planet\b", " ", r["name"])}
+    return r
+
+
+def _bucketize(rows: list[dict]) -> dict[NameKey, list[dict]]:
+    buckets: dict[NameKey, list[dict]] = defaultdict(list)
+    for r in rows:
+        if r.get("marketplace"):
+            continue
+        for b in r.get("brands") or [r.get("brand")]:
+            k = name_key(r["name"], b, r.get("net_content"))
+            if k:
+                buckets[k].append(r)
+    return buckets
+
+
+def _species(name: str) -> set[str]:
+    return {_singular(t) for t in norm(name).split()} & SPECIES
+
+
+def add_species(rows: list[dict]) -> list[dict]:
+    """Super9 a veces no dice si es para perro o gato. Si en las otras cadenas todo lo de esa marca y
+    tamaño es para el mismo animal, se da por dicho; si hay de los dos, no se compara."""
+    kind: dict[str, set[str]] = defaultdict(set)
+    for lst in _bucketize(rows).values():
+        kinds = set().union(*(_species(r["name"]) for r in lst))
+        for r in lst:
+            if r.get("brands") and not _species(r["name"]):
+                kind[r["key"]] |= kinds
+    return [{**r, "name": f"{r['name']} {next(iter(kind[r['key']]))}"} if len(kind.get(r["key"], ())) == 1 else r
+            for r in rows]
+
+
 def infer_brands(rows: list[dict]) -> list[dict]:
     """Productos sin marca (ej. Super9, que solo publica el nombre): deduce la marca buscando
-    en el nombre, como palabras completas, alguna marca conocida de las otras cadenas.
-    Gana la más larga ("Colun Light" antes que "Colun"). Las reglas estrictas del match por
-    nombre siguen aplicando igual; esto solo permite que el producto entre a comparar."""
+    en el nombre alguna marca conocida de las otras cadenas, también si allá se escribe junta
+    ("NUTRI BALANCE" / "Nutribalance"). Como un nombre puede traer dos marcas ("Costa Gretel") y
+    cada cadena usa la que quiere, se guardan todas en "brands"; "brand" es la más larga.
+    Las reglas estrictas del match por nombre siguen aplicando igual."""
     # una "marca" que es el nombre de la propia tienda (Shopify: "Supermercados el 9") no es marca
     rows = [{**r, "brand": None} if "supermercado" in norm(r.get("brand")) else r for r in rows]
-    known: dict[str, list[tuple[str, ...]]] = defaultdict(list)
-    seen = set()
+    rows = [_nutri_balance(r) for r in rows]
+    known: set[str] = set()
     for r in rows:
-        nb = norm(r.get("brand"))
-        words = tuple(nb.split())
-        if not words or words in seen or len(brand_key(r.get("brand"))) < 3:
-            continue
-        seen.add(words)
-        if all(w in STOP or w in VARIANT or w in _NOT_BRAND or w.isdigit() for w in words):
-            continue
-        known[words[0]].append(words)
-    if not known:
-        return rows
+        k = brand_key(r.get("brand"))
+        words = norm(r.get("brand")).split()
+        if len(k) >= 3 and not all(w in STOP or w in VARIANT or w in _NOT_BRAND or w.isdigit() for w in words):
+            known.add(k)
     out = []
     for r in rows:
-        if r.get("brand"):
+        if r.get("brand") or not known:
             out.append(r)
             continue
         w = norm(r.get("name")).split()
-        best: tuple[str, ...] = ()
-        for i, t in enumerate(w):
-            for cand in known.get(t, ()):
-                if len(cand) > len(best) and tuple(w[i:i + len(cand)]) == cand:
-                    best = cand
-        out.append({**r, "brand": " ".join(best)} if best else r)
+        found = {brand_key(" ".join(w[i:i + n])): " ".join(w[i:i + n])
+                 for n in range(1, 5) for i in range(len(w) - n + 1)}
+        brands = sorted((k for k in found if k in known), key=lambda k: (-len(k), k))
+        out.append({**r, "brand": found[brands[0]], "brands": brands} if brands else r)
     return out
+
+
+def _brand_for(x: dict, y: dict) -> str | None:
+    """Marca con que comparar x frente a y: si la de x es deducida, vale cualquiera de las halladas."""
+    ky = brand_key(y.get("brand"))
+    return y["brand"] if ky and ky in x.get("brands", ()) else x.get("brand")
+
+
+def same_row(x: dict, y: dict) -> bool:
+    return same_product(x["name"], _brand_for(x, y), y["name"], _brand_for(y, x))
+
+
+def _row_key(x: dict, y: dict) -> NameKey | None:
+    return name_key(x["name"], _brand_for(x, y), x.get("net_content"))
+
+
+def identical_names(rows: list[dict]) -> bool:
+    """¿Todos los nombres de un grupo YA armado dicen lo mismo? No cuentan la marca, el envase, el
+    orden ni el tipo de producto o animal que una cadena escribe y otra no."""
+    rows = infer_brands(rows)
+    loose = TYPE_ONLY | SPECIES
+    return all(variant_sig(x["name"]) - SPECIES == variant_sig(y["name"]) - SPECIES
+               and tokens(x["name"], _brand_for(x, y)) - loose == tokens(y["name"], _brand_for(y, x)) - loose
+               for i, x in enumerate(rows) for y in rows[i + 1:])
 
 
 def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
@@ -239,7 +320,7 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     Devuelve (grupo_por_key, metodo_por_grupo) donde metodo ∈ {"ean", "nombre"}.
     Solo grupos con ≥2 cadenas distintas.
     """
-    rows = infer_brands(rows)
+    rows = add_species(infer_brands(rows))
     uf = _UF()
     by_ean: dict[str, str] = {}
     store_of = {r["key"]: r["store"] for r in rows}
@@ -262,15 +343,9 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
         root_stores[root] = {store_of[x] for x in g}
 
     # --- por nombre: solo para productos que el EAN no cruzó ---
-    buckets: dict[NameKey, list[dict]] = defaultdict(list)
-    for r in rows:
-        # los ya cruzados por EAN también entran: sirven de "ancla" para que un producto sin
-        # EAN de otra cadena se una a su grupo (pares ancla-ancla se saltan más abajo)
-        if r.get("marketplace"):
-            continue
-        k = name_key(r["name"], r.get("brand"), r.get("net_content"))
-        if k:
-            buckets[k].append(r)
+    # los ya cruzados por EAN también entran: sirven de "ancla" para que un producto sin
+    # EAN de otra cadena se una a su grupo (pares ancla-ancla se saltan más abajo)
+    buckets = _bucketize(rows)
     name_union: set[str] = set()
     root_rows: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -278,14 +353,23 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
 
     def compatible(ga: list[dict], gb: list[dict]) -> bool:
         """Sin encadenamientos: TODO par entre ambos grupos debe ser el mismo producto
-        (salvo pares que el EAN ya confirmó)."""
+        (salvo pares que el EAN ya confirmó).
+
+        Un producto suelto de una tienda sin marca (Super9) frente a un grupo que el EAN ya confirmó:
+        basta calzar con uno, porque el código dice que los demás son el mismo aunque cada cadena lo
+        escriba a su manera. Pero ninguno puede decir una variante (light, sabor…) que Super9 no dice."""
+        for solo, g in ((ga, gb), (gb, ga)):
+            if len(solo) == 1 and solo[0].get("brands") and all(y["key"] in ean_matched for y in g):
+                x = solo[0]
+                mine = variant_sig(x["name"])
+                return (any(_row_key(x, y) and _row_key(x, y) == _row_key(y, x) and same_row(x, y) for y in g)
+                        and not any(variant_sig(y["name"]) - mine - HARMLESS for y in g))
         for x in ga:
             for y in gb:
                 if x["key"] in ean_matched and y["key"] in ean_matched:
                     continue
-                kx, ky = name_key(x["name"], x.get("brand"), x.get("net_content")), \
-                    name_key(y["name"], y.get("brand"), y.get("net_content"))
-                if kx is None or kx != ky or not same_product(x["name"], x.get("brand"), y["name"], y.get("brand")):
+                kx = _row_key(x, y)
+                if kx is None or kx != _row_key(y, x) or not same_row(x, y):
                     return False
         return True
 
@@ -303,8 +387,8 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
                         not ({a["ean"]} & set((b.get("alt_eans") or "").split(","))) and \
                         not ({b["ean"]} & set((a.get("alt_eans") or "").split(","))):
                     continue  # ambos tienen EAN y son distintos: son productos distintos
-                if same_product(a["name"], a.get("brand"), b["name"], b.get("brand")):
-                    s = similarity(tokens(a["name"], a.get("brand")), tokens(b["name"], b.get("brand")))
+                if same_row(a, b):
+                    s = similarity(tokens(a["name"], _brand_for(a, b)), tokens(b["name"], _brand_for(b, a)))
                     if s > best.get(b["store"], (0, None))[0]:
                         best[b["store"]] = (s, b)
             for _, b in best.values():
