@@ -95,7 +95,6 @@ def _tg_status(st: Storage) -> dict:
 
 IMPERDIBLE_CROSS = 0.60   # Godzilla/ganga solo avisa si queda <= 60% del más barato en OTRAS cadenas
 IMPERDIBLE_GANGA = 45     # ganga con >= 45% menos que la mediana de otras cadenas
-GANGA_ALERTS_DAY = 10     # máximo de gangas por Telegram cada 24 h (las mejores primero)
 GANGA_REPEAT_DAYS = 14    # la misma ganga no se repite antes de esto, salvo que baje otro 10%
 
 
@@ -117,18 +116,13 @@ def imperdibles(findings, by_key, groups, members) -> set[str]:
 
 
 def queue_gangas(st: Storage, findings, by_key: dict, imper: set[str], now: datetime | None = None) -> int:
-    """Encola por Telegram las gangas imperdibles, de a poco: tope diario y sin repetir."""
+    """Encola por Telegram las gangas imperdibles, las mejores primero y sin repetir (sin tope: lo pidió Diego)."""
     now = now or datetime.now(timezone.utc)
-    day = (now - timedelta(hours=24)).isoformat()
-    room = GANGA_ALERTS_DAY - st.db.execute(
-        "SELECT COUNT(*) FROM alerts WHERE kind='ganga' AND ts >= ?", (day,)).fetchone()[0]
     since = (now - timedelta(days=GANGA_REPEAT_DAYS)).isoformat()
     last = {r["product_key"]: json.loads(r["payload"])["price"] for r in st.db.execute(
         "SELECT product_key, payload FROM alerts WHERE kind='ganga' AND ts >= ? ORDER BY id", (since,))}
     n = 0
     for f in sorted((f for f in findings if f.kind == "ganga" and f.key in imper), key=lambda f: -f.pct):
-        if n >= room:
-            break
         if f.key in last and f.price > 0.9 * last[f.key]:
             continue
         p = by_key[f.key]
