@@ -404,6 +404,16 @@ def _brush_vs_paste(x: dict, y: dict) -> bool:
                 or ("cepillo" in b and not b & paste and a & paste and "cepillo" not in a))
 
 
+def _same_size_as_super9(rows: list[dict]) -> list[dict]:
+    """Super9 y las filas con su mismo código cuyo nombre no trae ninguna cifra distinta a las suyas (ni
+    pack ni otro tamaño). Super9 vende de verdad a menos de la mitad: palmitos a $990 frente a $2.790."""
+    def nums(r):
+        return {float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", r["name"])}
+    s9 = [r for r in rows if r["store"] == "super9"]
+    return s9 + [r for r in rows if r["store"] != "super9" and nums(r)
+                 and any(_codes(r) & _codes(x) and nums(r) <= nums(x) for x in s9)]
+
+
 def price_outliers(rows: list[dict], method: str) -> set[str]:
     """Claves que hay que sacar de un grupo porque su precio no es creíble (todas = se deshace el grupo).
 
@@ -421,6 +431,9 @@ def price_outliers(rows: list[dict], method: str) -> set[str]:
     eans = [({r.get("ean")} | set((r.get("alt_eans") or "").split(","))) - {None, ""} for r in rest]
     by_code = method == "ean" or (len(eans) > 1 and bool(set.intersection(*eans)))
     if ratio(rest) > (4.0 if identical_names(rest) else 2.5 if by_code else 1.8):
+        keep = _same_size_as_super9(rest) if by_code else []
+        if len({r["store"] for r in keep}) > 1 and ratio(keep) <= 4.0:
+            return {r["key"] for r in rows if r not in keep}
         return {r["key"] for r in rows}
     out = {r["key"] for r in solo
            if ratio(rest + [r]) > (4.0 if any(identical_names([r, y]) and _same_wine(r, y) for y in rest) else max(1.8, ratio(rest)))}
