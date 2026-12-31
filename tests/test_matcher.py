@@ -355,3 +355,33 @@ def test_wrong_barcode_does_not_join_unrelated_products():
                row("j:1", "jumbo", "Aceite de Maravilla Natura 900 ml", "Natura", ean=e),
                row("s:1", "santaisabel", "Aceite Natura Maravilla 900 ml", "Natura", ean=e))
     assert "a:1" not in g and g["j:1"] == g["s:1"]
+
+
+JUMBO_TORO = ("Vino Toro de Piedra Carmenere 14° 750 cc", "Toro de Piedra")
+S9_TORO = "VINO TORO DE PIEDRA CARMENERE 14.5GL 750 ML"
+
+
+def test_different_barcode_beats_same_name():
+    # confirmado por Diego con las etiquetas: el de Jumbo es "Edición Limitada"
+    j = row("j:1", "jumbo", *JUMBO_TORO, ean="7802940000019")
+    assert not _pairs(j, row("9:1", "super9", S9_TORO, None, ean="7802940001795"))
+    # el tercero sin código no puede hacer de puente
+    s = row("s:1", "santaisabel", *JUMBO_TORO)
+    g, _ = group_products([j, s, row("9:1", "super9", S9_TORO, None, ean="7802940001795")])
+    assert g.get("9:1") is None or g.get("9:1") != g.get("j:1")
+
+
+def test_different_degrees_with_big_price_gap():
+    from radar.matcher import price_outliers
+    j = {**row("j:1", "jumbo", *JUMBO_TORO), "price": 16490}
+    s9 = {**row("9:1", "super9", S9_TORO, None), "price": 6990}
+    assert price_outliers([j, s9], "nombre") == {"j:1", "9:1"}
+    j["price"] = 7990                                   # diferencia normal: la graduación varía por cosecha
+    assert price_outliers([j, s9], "nombre") == set()
+
+
+def test_same_barcode_matches_without_similar_name():
+    g, method = group_products([
+        row("u:1", "unimarc", "Vino Requingua Toro de Piedra gran reserva carmenere 750 cc", "Toro De Piedra", ean="7802940001795"),
+        row("9:1", "super9", S9_TORO, None, ean="7802940001795")])
+    assert g["9:1"] == g["u:1"] and method[g["9:1"]] == "ean"
