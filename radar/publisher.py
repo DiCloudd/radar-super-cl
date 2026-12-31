@@ -263,6 +263,11 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     others = {c for x in rows if x["store"] != "super9" for c in _codes(x)}
     print(f"AUDIT-S9-CODE con código: {sum(bool(_codes(x)) for x in s9rows)} de {len(s9rows)} · "
           f"el mismo código está en otra cadena: {sum(bool(_codes(x) & others) for x in s9rows)}")
+    for x in s9rows:
+        twins = [y for y in rows if y["store"] != "super9" and _codes(x) & _codes(y)] if x["key"] not in groups else []
+        if twins:
+            print(f"AUDIT-S9-CODE descartado: {x['name'][:60]} ${round(x['price'] or 0)} ?? " + " || ".join(
+                f"{y['store']} {y['name'][:50]} ${round(y['price'] or 0)}" for y in twins))
     if any(_codes(x) for x in s9rows):
         by_name, _ = group_products([{**x, "ean": None} if x["store"] == "super9" else x for x in rows])
         same: dict[str, list[dict]] = defaultdict(list)
