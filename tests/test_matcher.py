@@ -401,3 +401,21 @@ def test_toothbrush_barcode_loaded_on_toothpaste():
     assert not _pairs(
         row("a:1", "acuenta", "Cepillo de Dientes Pepsodent Triple Defense Suave", "Pepsodent", ean="7805000321622"),
         row("9:1", "super9", "CREMA DENTAL PEPSODENT TRIPLE ACCION DEFENSE", None, ean="7805000321622"))
+
+
+@pytest.mark.parametrize("s9,others,out", [
+    # casos reales con el mismo código de barras (31-12-2026)
+    (("PALMITO RODAJA ESMERALDA 400G/220G DR", 990),
+     [("acuenta", "Palmitos Rodajas 400 Neto -Denado 220 Esmeralda", 2150),
+      ("jumbo", "Palmitos en Rodajas Esmeralda 220 g drenado", 2790)], set()),
+    (("LIMPIADOR CREMA BIODEGRADABLEX 750G VTX", 998),                     # aCuenta usa el código en 500 ml
+     [("acuenta", "Limpiador En Crema Bio Original 500 ml Virutex", 1000),
+      ("alvi", "Limpiador crema Virutex biodegradable 750 gr", 2950)], {"acuenta:1"}),
+    (("MAGISTRAL ULTRA LIMON 500M", 2490),                                 # pack de 2: no es lo mismo
+     [("jumbo", "Pack 2 un. Lavalozas Magistral 500 ml", 7490)], {"super9:1", "jumbo:1"}),
+])
+def test_super9_same_barcode_big_gap(s9, others, out):
+    from radar.matcher import price_outliers
+    rows = [{**row(f"{st}:1", st, n, None if st == "super9" else "Marca", ean="7802940001795"), "price": p}
+            for st, n, p in [("super9", *s9), *others]]
+    assert price_outliers(rows, "ean") == out
