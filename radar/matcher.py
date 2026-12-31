@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from .super9_names import canonical
 from .units import is_small_format, parse_content
 
 STOP = set("""
@@ -112,7 +113,7 @@ _MEASURE = re.compile(
 # Isotónica Suerox"). Solo se ignoran al comparar tiendas que publican únicamente el nombre, y siempre
 # con la misma marca, el mismo contenido y las mismas variantes. Auditadas con AUDIT-S9-MISS.
 DESCRIPTIVE = TYPE_ONLY | {"isotonica", "energetica", "hidratante", "gaseosa", "relleno", "piso", "untable",
-                           "dip", "azucarada", "corbata", "huevo", "barra"}
+                           "dip", "azucarada", "corbata", "huevo", "barra", "frita"}
 # Variantes que cambian el producto aunque solo una cadena las escriba
 _STRONG = {"light", "zero", "diet", "descremada", "semidescremada", "deslactosada", "zerolacto", "integral",
            "retornable", "reserva", "gran", "extra"}
@@ -302,6 +303,8 @@ def infer_brands(rows: list[dict]) -> list[dict]:
     Las reglas estrictas del match por nombre siguen aplicando igual."""
     # una "marca" que es el nombre de la propia tienda (Shopify: "Supermercados el 9") no es marca
     rows = [{**r, "brand": None} if "supermercado" in norm(r.get("brand")) else r for r in rows]
+    rows = [{**r, "name": canonical(r["name"])} if r.get("store") == "super9" and not r.get("brand") else r
+            for r in rows]
     rows = [_nutri_balance(r) for r in rows]
     known: set[str] = set()
     for r in rows:
@@ -336,6 +339,8 @@ def _brand_for(x: dict, y: dict) -> str | None:
 def same_core(x: dict, y: dict) -> bool:
     """Mismos nombres una vez quitado el tipo de producto (sin contar marca, envase ni orden)."""
     a, b = _core(x["name"], _brand_for(x, y)), _core(y["name"], _brand_for(y, x))
+    if not a and not b:      # "INCA KOLA 3 L" / "Bebida Inca Kola 3 L": no queda más que la marca
+        a, b = {"-"}, {"-"}
     return bool(a) and a == b and variant_sig(x["name"]) == variant_sig(y["name"])
 
 
@@ -356,6 +361,16 @@ def identical_names(rows: list[dict]) -> bool:
     return all(variant_sig(x["name"]) - SPECIES == variant_sig(y["name"]) - SPECIES
                and _core(x["name"], _brand_for(x, y)) - SPECIES == _core(y["name"], _brand_for(y, x)) - SPECIES
                for i, x in enumerate(rows) for y in rows[i + 1:])
+
+
+def _related(x: dict, y: dict) -> bool:
+    """Mismo código de barras, pero ¿hablan de lo mismo? Alguna cadena carga códigos equivocados (unos
+    platos infantiles con el código de un aceite): sin ninguna palabra ni marca en común no se unen."""
+    kx, ky = brand_key(x.get("brand")), brand_key(y.get("brand"))
+    if kx and ky and (kx in ky or ky in kx):
+        return True
+    a, b = (tokens(f"{r['name']} {r.get('brand') or ''}", None) for r in (x, y))
+    return not a or not b or bool(a & b)
 
 
 def price_outliers(rows: list[dict], method: str) -> set[str]:
@@ -389,7 +404,7 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """
     rows = add_species(infer_brands(rows))
     uf = _UF()
-    by_ean: dict[str, str] = {}
+    by_ean: dict[str, list[dict]] = defaultdict(list)
     store_of = {r["key"]: r["store"] for r in rows}
     for r in rows:
         uf.find(r["key"])
@@ -397,10 +412,10 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
             continue   # peso variable: el precio depende del peso real; ni por EAN se compara
         eans = {r.get("ean")} | set((r.get("alt_eans") or "").split(","))
         for e in (e for e in eans if usable_ean(e)):
-            if e in by_ean:
-                uf.union(by_ean[e], r["key"])
-            else:
-                by_ean[e] = r["key"]
+            for other in by_ean[e]:
+                if _related(other, r):
+                    uf.union(other["key"], r["key"])
+            by_ean[e].append(r)
     ean_groups = defaultdict(set)
     for r in rows:
         ean_groups[uf.find(r["key"])].add(r["key"])

@@ -293,7 +293,7 @@ def test_super9_second_pass(s9, store_name, brand):
     ("COCA COLA 3LT DESECHABLE", "Bebida Coca Cola retornable 3 L + Envase", "Coca-Cola"),   # sí se había unido
     ("NECTAR WATTS NARANJA LIGHT 6 X 200CC", "Pack néctar Watt's naranja 6 un de 200 ml", "Watts"),
     ("SPAGHETTI 5 INTEGRAL 400G TALLIANI", "Spaghetti N°5 Talliani Al Huevo 400 g", "Talliani"),
-    ("PISCO ALTO DEL CARMEN 1LT 35GL", "Pisco Alto del Carmen Especial 35° Botella 1 L", "Alto del Carmen"),
+    ("PISCO ALTO DEL CARMEN 1LT 35GL", "Pisco Alto del Carmen Roble del Sur 35° 1 L", "Alto del Carmen"),
     ("HARINA LINDEROS SIN POLVO 1 KG", "Harina Selecta sin polvos 1 Kg", "Selecta"),
 ])
 def test_super9_second_pass_must_not_match(s9, store_name, brand):
@@ -319,3 +319,39 @@ def test_price_outlier_leaves_alone():
     assert price_outliers([a, b, c], "nombre") == {"9:1"}                  # dudoso: sale solo
     a["price"] = 9000
     assert price_outliers([a, b, c], "nombre") == {"j:1", "s:1", "9:1"}
+
+
+@pytest.mark.parametrize("s9,store_name,brand", [
+    # revisados a mano (radar/super9_names.py)
+    ("LECHE CONDENENSADA 397G.NESTLE", "Leche Condensada Nestlé Azucarada Tarro 397 g", "Nestlé"),
+    ("PISCO ALTO DEL CARMEN 1LT 35GL", "Pisco Alto del Carmen Especial 35° Botella 1 L", "Alto Del Carmen"),
+    ("WHISKY JOHNNIE WALKER 40 ETIQUETA ROJA 750 CC", "Whisky Red Label 40° Botella 750 ml Johnnie Walker", "Johnnie Walker"),
+    ("AXE DEO STI EPIC FRESH 45GR", "Desodorante Barra Axe Epic Fresh 45 g", "Axe"),
+    ("MERMELADA MORA ENLINEA 350 G", "Mermelada En Línea Sin Azúcar Mora Doypack 350 g", "En Línea"),
+    ("CERVEZA CRISTAL VNR 650CC", "Cerveza Cristal lager botella 650 cc", "Cristal Cerveza"),
+    ("INCA KOLA PET 3 L.", "Bebida Inca Kola 3 L", "Inca Kola"),
+    ("PASTA DENTAL TRIPLE ACIÓN EXTRA-BLANCURA 3X75ML COLGATE", "Pasta dental Colgate triple acción extra blanco 3 un de 75 ml", "Colgate"),
+    ("VINO TORO DE PIEDRA SYRAH CABERNET 14.5GL 750 ML", "Vino Toro de Piedra Gran Reserva Syrah Cabernet Sauvignon 750 cc", "Toro de Piedra"),
+    ("JABON LE SANCY ACEITE ALMENDRAS 3X90G", "Pack Jabón en barra Le Sancy aceite de almendras 3 un de 90 g", "Le Sancy"),
+    ("ATUN LOMITOS FINAS HIERBAS ROBINSON CRUSOE 140G/91DR",
+     "Atún Lomitos en Agua con Finas Hierbas 91 g drenado, 140 g neto", "Robinson Crusoe"),
+])
+def test_super9_reviewed_by_hand(s9, store_name, brand):
+    assert "9:1" in _pairs(row("j:1", "jumbo", store_name, brand), row("9:1", "super9", s9, None))
+
+
+def test_reviewed_names_have_size_and_do_not_shadow():
+    from radar.super9_names import canonical
+    from radar.units import parse_content
+    assert parse_content(canonical("TE CLUB ORIGINAL 100B")).amount == 100
+    assert parse_content(canonical("MAGISTRAL ULTRA LIMON 500M")).amount == 500
+    assert canonical("ARROZ HOMAR G2 1K") == "ARROZ HOMAR G2 1K"
+
+
+def test_wrong_barcode_does_not_join_unrelated_products():
+    # caso real de aCuenta: un set de platos con el código de un aceite
+    e = "7801111111111"
+    g = _pairs(row("a:1", "acuenta", "Set de 6 Platos de Colores", "The Baby Nation", ean=e),
+               row("j:1", "jumbo", "Aceite de Maravilla Natura 900 ml", "Natura", ean=e),
+               row("s:1", "santaisabel", "Aceite Natura Maravilla 900 ml", "Natura", ean=e))
+    assert "a:1" not in g and g["j:1"] == g["s:1"]
