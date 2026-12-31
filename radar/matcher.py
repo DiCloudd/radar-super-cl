@@ -387,6 +387,8 @@ def _same_wine(x: dict, y: dict) -> bool:
 def _related(x: dict, y: dict) -> bool:
     """Mismo código de barras, pero ¿hablan de lo mismo? Alguna cadena carga códigos equivocados (unos
     platos infantiles con el código de un aceite): sin ninguna palabra ni marca en común no se unen."""
+    if _brush_vs_paste(x, y):
+        return False
     kx, ky = brand_key(x.get("brand")), brand_key(y.get("brand"))
     if kx and ky and (kx in ky or ky in kx):
         return True
@@ -394,11 +396,19 @@ def _related(x: dict, y: dict) -> bool:
     return not a or not b or bool(a & b)
 
 
+def _brush_vs_paste(x: dict, y: dict) -> bool:
+    """Súper El 9 cargó el código de un cepillo Pepsodent en la pasta dental de la misma línea."""
+    a, b = (set(norm(r["name"]).split()) for r in (x, y))
+    paste = {"pasta", "crema"}
+    return bool(("cepillo" in a and not a & paste and b & paste and "cepillo" not in b)
+                or ("cepillo" in b and not b & paste and a & paste and "cepillo" not in a))
+
+
 def price_outliers(rows: list[dict], method: str) -> set[str]:
     """Claves que hay que sacar de un grupo porque su precio no es creíble (todas = se deshace el grupo).
 
-    Límites entre el más caro y el más barato: 2,5x si lo confirma el código de barras; 1,8x si fue por
-    nombre; 4x si los nombres dicen exactamente lo mismo. Un producto sin marca (Super9) que se pasa sale
+    Límites entre el más caro y el más barato: 4x si los nombres dicen exactamente lo mismo; 2,5x si lo
+    confirma el código de barras; 1,8x si fue por nombre. Un producto sin marca (Super9) que se pasa sale
     solo: no arrastra la comparación de las demás cadenas."""
     rows = infer_brands(rows)
     solo = [r for r in rows if r.get("brands") and method != "ean"
@@ -410,7 +420,7 @@ def price_outliers(rows: list[dict], method: str) -> set[str]:
         return max(ps) / min(ps) if ps else 1.0
     eans = [({r.get("ean")} | set((r.get("alt_eans") or "").split(","))) - {None, ""} for r in rest]
     by_code = method == "ean" or (len(eans) > 1 and bool(set.intersection(*eans)))
-    if ratio(rest) > (2.5 if by_code else 4.0 if identical_names(rest) else 1.8):
+    if ratio(rest) > (4.0 if identical_names(rest) else 2.5 if by_code else 1.8):
         return {r["key"] for r in rows}
     out = {r["key"] for r in solo
            if ratio(rest + [r]) > (4.0 if any(identical_names([r, y]) and _same_wine(r, y) for y in rest) else max(1.8, ratio(rest)))}

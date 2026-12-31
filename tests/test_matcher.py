@@ -385,3 +385,19 @@ def test_same_barcode_matches_without_similar_name():
         row("u:1", "unimarc", "Vino Requingua Toro de Piedra gran reserva carmenere 750 cc", "Toro De Piedra", ean="7802940001795"),
         row("9:1", "super9", S9_TORO, None, ean="7802940001795")])
     assert g["9:1"] == g["u:1"] and method[g["9:1"]] == "ean"
+
+
+def test_same_barcode_and_name_allows_big_discount():
+    from radar.matcher import price_outliers
+    # caso real: mismo código y mismo nombre, $998 frente a $3.750
+    s = {**row("s:1", "santaisabel", "Desodorante Barra Axe Epic Fresh 45 g", "Axe", ean="75076221"), "price": 3750}
+    x = {**row("9:1", "super9", "AXE DEO STI EPIC FRESH 45GR", None, ean="75076221"), "price": 998}
+    assert price_outliers([s, x], "ean") == set()
+    x["price"] = 500                                    # más de 4 veces: no es creíble
+    assert price_outliers([s, x], "ean") == {"s:1", "9:1"}
+
+
+def test_toothbrush_barcode_loaded_on_toothpaste():
+    assert not _pairs(
+        row("a:1", "acuenta", "Cepillo de Dientes Pepsodent Triple Defense Suave", "Pepsodent", ean="7805000321622"),
+        row("9:1", "super9", "CREMA DENTAL PEPSODENT TRIPLE ACCION DEFENSE", None, ean="7805000321622"))
