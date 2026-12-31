@@ -142,7 +142,8 @@ class Telegram:
         sent = 0
         # los avisos 'pack' encolados ANTES de la auditoría (regla sin calibrar) se descartan
         self.st.db.execute("UPDATE alerts SET sent=2 WHERE sent=0 AND kind='pack' AND ts < '2026-11-23T01:30'")
-        rows = self.st.db.execute("SELECT id, kind, payload FROM alerts WHERE sent=0 ORDER BY id LIMIT ?",
+        rows = self.st.db.execute("SELECT id, kind, payload FROM alerts WHERE sent=0 "
+                                  "ORDER BY kind='ganga', id LIMIT ?",   # errores y stock no esperan a las gangas
                                   (limit,)).fetchall()
         for r in rows:
             p = json.loads(r["payload"])
