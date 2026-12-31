@@ -363,6 +363,27 @@ def identical_names(rows: list[dict]) -> bool:
                for i, x in enumerate(rows) for y in rows[i + 1:])
 
 
+def _codes(r: dict) -> set[str]:
+    return {e.zfill(13) for e in {r.get("ean")} | set((r.get("alt_eans") or "").split(",")) if usable_ean(e)}
+
+
+def codes_differ(x: dict, y: dict) -> bool:
+    """Los dos tienen código de barras y ninguno coincide: son productos distintos."""
+    a, b = _codes(x), _codes(y)
+    return bool(a and b and not a & b)
+
+
+def _degrees(name: str) -> set[float]:
+    return {float(re.match(r"\d+(?:[.,]\d+)?", m)[0].replace(",", ".")) for m in _DEGREES.findall(name or "")}
+
+
+def _same_wine(x: dict, y: dict) -> bool:
+    """Grados de alcohol declarados en los dos nombres y distintos: con una gran diferencia de precio
+    es otra línea (Toro de Piedra Carmenere 14° "Edición Limitada" frente al de 14,5°)."""
+    a, b = _degrees(x["name"]), _degrees(y["name"])
+    return not a or not b or bool(a & b)
+
+
 def _related(x: dict, y: dict) -> bool:
     """Mismo código de barras, pero ¿hablan de lo mismo? Alguna cadena carga códigos equivocados (unos
     platos infantiles con el código de un aceite): sin ninguna palabra ni marca en común no se unen."""
@@ -380,7 +401,8 @@ def price_outliers(rows: list[dict], method: str) -> set[str]:
     nombre; 4x si los nombres dicen exactamente lo mismo. Un producto sin marca (Super9) que se pasa sale
     solo: no arrastra la comparación de las demás cadenas."""
     rows = infer_brands(rows)
-    solo = [r for r in rows if r.get("brands")] if method != "ean" else []
+    solo = [r for r in rows if r.get("brands") and method != "ean"
+            and not any(_codes(r) & _codes(y) for y in rows if y is not r)]
     rest = [r for r in rows if r not in solo]
 
     def ratio(lst):
@@ -391,7 +413,7 @@ def price_outliers(rows: list[dict], method: str) -> set[str]:
     if ratio(rest) > (2.5 if by_code else 4.0 if identical_names(rest) else 1.8):
         return {r["key"] for r in rows}
     out = {r["key"] for r in solo
-           if ratio(rest + [r]) > (4.0 if any(identical_names([r, y]) for y in rest) else max(1.8, ratio(rest)))}
+           if ratio(rest + [r]) > (4.0 if any(identical_names([r, y]) and _same_wine(r, y) for y in rest) else max(1.8, ratio(rest)))}
     left = [r for r in rows if r["key"] not in out]
     return out if len({r["store"] for r in left}) > 1 else {r["key"] for r in rows}
 
@@ -410,8 +432,7 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
         uf.find(r["key"])
         if (r.get("net_content") or "").startswith("≈"):
             continue   # peso variable: el precio depende del peso real; ni por EAN se compara
-        eans = {r.get("ean")} | set((r.get("alt_eans") or "").split(","))
-        for e in (e for e in eans if usable_ean(e)):
+        for e in _codes(r):
             for other in by_ean[e]:
                 if _related(other, r):
                     uf.union(other["key"], r["key"])
@@ -444,6 +465,8 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
         for solo, g in ((ga, gb), (gb, ga)):
             if len(solo) == 1 and solo[0].get("brands") and all(y["key"] in ean_matched for y in g):
                 x = solo[0]
+                if any(codes_differ(x, y) for y in g):
+                    return False
                 mine = variant_sig(x["name"])
                 more = Counter(v for y in g for v in variant_sig(y["name"]) - mine - HARMLESS)
                 return (any(_row_key(x, y) and _row_key(x, y) == _row_key(y, x) and same_row(x, y) for y in g)
@@ -453,6 +476,8 @@ def group_products(rows: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
             for y in gb:
                 if x["key"] in ean_matched and y["key"] in ean_matched:
                     continue
+                if (x.get("brands") or y.get("brands")) and codes_differ(x, y):
+                    return False
                 kx = _row_key(x, y)
                 if kx is None or kx != _row_key(y, x) or not same_row(x, y):
                     return False

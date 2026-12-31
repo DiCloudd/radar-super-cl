@@ -85,6 +85,15 @@ def parse_content(text: str | None) -> Content | None:
     return Content(amount=amount, base=base, pack=pack)
 
 
+def valid_gtin(code: str | None) -> bool:
+    """¿Es un código de barras de verdad? (8, 12, 13 o 14 dígitos y dígito verificador correcto)."""
+    c = (code or "").strip()
+    if not c.isdigit() or len(c) not in (8, 12, 13, 14) or not int(c):
+        return False
+    body = [int(d) for d in reversed(c[:-1])]
+    return (10 - sum(d * (3 if i % 2 == 0 else 1) for i, d in enumerate(body)) % 10) % 10 == int(c[-1])
+
+
 def is_small_format(text: str | None) -> bool:
     return bool(text and _SMALL_FORMAT.search(text))
 

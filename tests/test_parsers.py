@@ -240,3 +240,16 @@ def test_lider_combina_promos():
     res = SCRAPERS["lider"].parse_listing(load("lider_combina.html.gz"), s)
     promo = [(p.name, x.text, x.min_qty, x.unit_price) for p in res.products for x in p.promos if x.kind == "mxn"]
     assert ("2 x $1950", 2, 975) in [(t, n, u) for _, t, n, u in promo]
+
+
+def test_shopify_barcode_in_sku():
+    import json
+    from radar.units import valid_gtin
+    s = src("super9", "https://super9.cl/products.json", "todos")
+    def ean(**v):
+        body = {"products": [{"id": 1, "title": "X", "variants": [{"id": 2, "title": "Default Title", "price": "990", **v}]}]}
+        return SCRAPERS["super9"].parse_listing(json.dumps(body), s).products[0].ean
+    assert ean(sku="7802940001795") == "7802940001795"       # ficha real de super9.cl
+    assert ean(sku="7802940001794") is None                  # dígito verificador malo: código interno
+    assert ean(sku="2062370") is None and ean(sku=None) is None
+    assert ean(sku="A1", barcode="7801420220138") == ("7801420220138" if valid_gtin("7801420220138") else None)

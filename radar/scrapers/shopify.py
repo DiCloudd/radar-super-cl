@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from ..config import Source
 from ..models import Product
+from ..units import valid_gtin
 from .base import PageResult, Scraper
 
 
@@ -64,14 +65,15 @@ class ShopifyScraper(Scraper):
             price = money(v["price"])
             cmp = money(v.get("compare_at_price"))
             imgs = p.get("images") or []
-            barcode = (v.get("barcode") or "").strip()
+            # /products.json rara vez trae "barcode"; Super9 pone el código de barras en "sku"
+            barcode = next((c for c in (str(v.get(k) or "").strip() for k in ("barcode", "sku")) if valid_gtin(c)), None)
             name = p.get("title") or ""
             if len(variants) > 1 and v.get("title") and v["title"] != "Default Title":
                 name = f"{name} {v['title']}"
             res.products.append(Product(
                 store=self.store, sku=str(v.get("id") or p.get("id")), name=name, price=price,
                 list_price=cmp if cmp and cmp > price else None,
-                ean=barcode if barcode.isdigit() and 8 <= len(barcode) <= 14 else None,
+                ean=barcode,
                 brand=self._brand(p.get("vendor")), image=(imgs[0].get("src") if imgs else None),
                 url=f"{self.base_url}/products/{p.get('handle')}", category=source.category,
                 in_stock=bool(v.get("available", True)),

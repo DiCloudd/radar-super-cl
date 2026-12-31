@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .analysis import Finding, analyze
-from .matcher import group_products, price_outliers
+from .matcher import _codes, group_products, price_outliers
 from .models import now_iso
 from .storage import Storage
 from .units import parse_content, unit_price
@@ -257,6 +257,21 @@ def export(st: Storage, out: Path, active_days: int = 3, extra: dict | None = No
     for g in s9:
         print("AUDIT-S9 " + " || ".join(f"{x['store']} {x['name'][:45]} ${round(x['price'] or 0)}"
                                         for x in sorted(members[g], key=lambda y: y["store"])))
+
+    # código de barras de Super9 (viene en el "sku"): cuántos lo traen y qué pares por nombre desmiente
+    s9rows = [x for x in rows if x["store"] == "super9"]
+    others = {c for x in rows if x["store"] != "super9" for c in _codes(x)}
+    print(f"AUDIT-S9-CODE con código: {sum(bool(_codes(x)) for x in s9rows)} de {len(s9rows)} · "
+          f"el mismo código está en otra cadena: {sum(bool(_codes(x) & others) for x in s9rows)}")
+    if any(_codes(x) for x in s9rows):
+        by_name, _ = group_products([{**x, "ean": None} if x["store"] == "super9" else x for x in rows])
+        same: dict[str, list[dict]] = defaultdict(list)
+        for k, g in by_name.items():
+            same[g].append(by_key[k])
+        for x in s9rows:
+            if x["key"] in by_name and x["key"] not in groups:
+                print(f"AUDIT-S9-CODE distinto: {x['name'][:60]} {x['ean']} ?? " + " || ".join(
+                    f"{y['store']} {y['name'][:50]} {y['ean'] or '-'}" for y in same[by_name[x["key"]]] if y is not x))
 
     miss = missing_matches([x for x in rows if x["store"] == "super9" and x["key"] not in groups], rows)
     print(f"AUDIT-S9-MISS sin comparar: {len(miss)}")
